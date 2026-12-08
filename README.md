@@ -31,7 +31,50 @@ live demo on a fictional corpus: [demo.corthexis.com](https://demo.corthexis.com
 
 ---
 
-## Quick start
+## Quick start (local, no Docker)
+
+One user, one machine: no Docker, no Postgres, no token.
+
+```bash
+pipx install "corthexis[local]"      # or: pip install "corthexis[local]"
+corthexis init ~/notes               # config, SQLite index, local embeddings
+corthexis index                      # index the notes
+corthexis connect claude-code        # MCP server + recall hook, user scope
+```
+
+`corthexis init` writes `~/.config/corthexis/config.env` (`$XDG_CONFIG_HOME`, mode 600):
+the notes folder, `CORTHEXIS_DATABASE_URL=sqlite:///…/index.db` under
+`~/.local/share/corthexis/` (`$XDG_DATA_HOME`), and an embedding profile that runs **in the
+process** ([fastembed](https://github.com/qdrant/fastembed)): no model server, and a model
+under an open licence — `paraphrase-multilingual-MiniLM-L12-v2` (Apache-2.0) by default,
+`corthexis init --model e5-large` for `multilingual-e5-large` (MIT, a larger download). No
+licence question at first run (the Gemma terms only concern the server install). Your notes
+are indexed as they are: not renamed, no `MEMORY.md` written. Environment variables win over
+this file; `init` never replaces an existing `config.env` without `--force`.
+
+`corthexis connect` is idempotent, removes only what it wrote, copies a file to `<file>.bak`
+before rewriting it, never writes a token, and `--dry-run` shows the diff. Undo:
+`corthexis disconnect claude-code`. In this mode the recall hook runs in the hook process
+(no service): each hook process loads the model (4-13 s on a small host, measured for 2.1.2), so
+every message can be slow; the hook budget is 30 s.
+
+| Tool | `corthexis connect …` | Level | Recall at every message | Status |
+|---|---|---|---|---|
+| Claude Code | `claude-code` | auto | `UserPromptSubmit`, sub-agents via `PreToolUse` | the reference |
+| OpenAI Codex CLI | `codex` | auto | `UserPromptSubmit`, `SubagentStart` | config and hooks read back by Codex 0.173.0; you approve the hooks in `/hooks`; no end-to-end turn run |
+| Gemini CLI | `gemini` | auto (experimental) | `BeforeAgent` | from the documentation, **not tested** on a real install |
+| Cursor, VS Code Copilot, Cline, Zed, Continue | `print` | guided (print + rules file) | no per-message hook that can inject | `connect print` gives the `mcpServers` block to paste; the rules file is yours to write |
+
+`corthexis connect --list` shows the connectors and their level. Any other MCP client:
+`corthexis connect print`. Search-only means the agent can call `memory_search` and
+`memory_get` but nothing brings the notes to it unasked.
+
+---
+
+## Team / server mode
+
+Shared memory for several people or agents: Docker, Postgres with pgvector, a token, the
+dashboard and the hourly review.
 
 Docker with Compose 2.20 or later, ~2 GB of RAM, 4 cores.
 
@@ -50,7 +93,7 @@ or any folder of markdown notes. Unattended: `CORTHEXIS_ACCEPT_GEMMA_TERMS=1|0 .
 Open http://localhost:8420 and paste the token (`grep CORTHEXIS_TOKEN .env`). The first
 indexing takes a few seconds per note on a CPU; the graph fills as it goes.
 
-## Connect your agent
+### Connect your agent (server mode)
 
 **MCP** (any MCP client; Claude Code shown):
 

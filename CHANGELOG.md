@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **`corthexis init [NOTES_DIR]`**: single-user setup with no Docker. Writes
+  `~/.config/corthexis/config.env` (mode 600, never replaced without `--force`): notes folder,
+  SQLite index URL, and the new `local` embedding profile (fastembed in process; MiniLM
+  Apache-2.0 by default, `--model e5-large` for MIT multilingual-e5-large with its query and
+  passage prefixes). No licence question. The configuration reads that file when the
+  variables are not set in the environment (the environment wins).
+- **`corthexis connect <tool> [--scope user|project] [--dry-run]`**, `disconnect`,
+  `connect --list`: connectors for Claude Code (auto), OpenAI Codex CLI (auto; MCP in
+  `config.toml`, hooks `UserPromptSubmit` and `SubagentStart`) and Gemini CLI (auto,
+  experimental, untested on a real install), plus `print` for any MCP client. Idempotent, only
+  removes its own entries, `.bak` before rewriting, no token in any file.
+- The recall hook (`corthexis/hook.py run --client codex|gemini`) speaks the Codex and Gemini
+  CLI events and, with no service configured, recalls in process from `config.env`.
+- README: "Quick start (local, no Docker)" first; the Docker/Postgres install is "Team /
+  server mode".
+
 ## 2.1.3 — 2026-11-18
 
 - **A note written after indexing began is dated, even while the history is still empty.**
