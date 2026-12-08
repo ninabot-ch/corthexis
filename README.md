@@ -38,7 +38,7 @@ live demo on a fictional corpus: [demo.corthexis.com](https://demo.corthexis.com
 One user, one machine: no Docker, no Postgres, no token.
 
 ```bash
-pipx install "corthexis[local] @ git+https://github.com/ninabot-ch/corthexis"
+pipx install "corthexis[local]"      # or: pip install "corthexis[local]"
 corthexis init ~/notes               # config, SQLite index, local embeddings
 corthexis index                      # index the notes
 corthexis connect claude-code        # MCP server + recall hook, user scope

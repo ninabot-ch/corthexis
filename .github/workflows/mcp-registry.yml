@@ -1,6 +1,6 @@
 # Publishes server.json to the official MCP registry (registry.modelcontextprotocol.io).
 # MANUAL ONLY (workflow_dispatch): never on a tag or a push. Before the first run:
-#   - the `corthexis` package at the version of server.json must exist on PyPI (it does not yet);
+#   - the `corthexis` package at the version of server.json must exist on PyPI;
 #   - README.md must carry the `mcp-name: io.github.ninabot-ch/corthexis` line (PyPI ownership proof);
 #   - the repository owner must be an Owner of the GitHub org `ninabot-ch` (namespace io.github.ninabot-ch/*).
 name: mcp-registry
