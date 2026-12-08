@@ -132,3 +132,40 @@ def test_sqlite_index_is_one_file_and_reopens(tmp_path):
         a.close()
         b.close()
     assert (tmp_path / "index.db").exists()
+
+
+def test_hook_recalls_in_process_on_sqlite(tmp_path, monkeypatch, capsys):
+    """No service running: the command hook falls back to an in-process recall, which
+    opens the SQLite store named by CORTHEXIS_DATABASE_URL (no Postgres anywhere)."""
+    import io
+    import json
+    import sys
+
+    from corthexis import hook
+    from corthexis import recall as R
+    from corthexis.storebase import open_store
+
+    url = f"sqlite:///{tmp_path}/index.db"
+    st = open_store(url)
+    try:
+        _index(st, _corpus(tmp_path))
+    finally:
+        st.close()
+    monkeypatch.setenv("CORTHEXIS_DATABASE_URL", url)
+    monkeypatch.setenv("CORTHEXIS_URL", "http://127.0.0.1:9")    # nothing listens there
+    monkeypatch.setenv("CORTHEXIS_TOKEN", "t" * 40)
+    monkeypatch.setenv("CORTHEXIS_RECALL_THRESHOLD", "0")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setattr(R, "query_embedder", lambda store: BowEmbedder())
+    raw = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s1",
+                      "prompt": "We are running out of cardboard shipping boxes, who is the "
+                                "packaging supplier to reorder from?"}).encode()
+    monkeypatch.setattr(sys, "stdin", type("S", (), {"buffer": io.BytesIO(raw)})())
+    assert hook.run() == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "packaging-supplier" in out["hookSpecificOutput"]["additionalContext"]
+    st = open_store(url)
+    try:
+        assert "packaging-supplier" in st.recalled_notes("s1")
+    finally:
+        st.close()
