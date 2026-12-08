@@ -413,6 +413,8 @@ class LLMJudge:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:   # noqa: S310
                 data = json.loads(r.read().decode("utf-8", "replace"))
             content = data["choices"][0]["message"]["content"]
+        except urllib.error.HTTPError as exc:      # answered, but refused: say why
+            raise JudgeError(f"HTTP {exc.code}") from exc
         except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise JudgeError(type(exc).__name__) from exc
         return parse_verdict(content)
@@ -477,7 +479,7 @@ def contradiction_items(cands: list[Candidate], notes: dict[str, NoteText], judg
     items: list[dict] = []
     skipped: list[str] = []
     cache = VerdictCache(history)
-    failures = 0
+    failures, last_error = 0, ""
     for c in cands:
         na, nb = notes[c.a], notes[c.b]
         v: Verdict | None = None
@@ -487,8 +489,9 @@ def contradiction_items(cands: list[Candidate], notes: dict[str, NoteText], judg
             if v is None:
                 try:
                     v = judge.judge(c, na, nb)
-                except JudgeError:
+                except JudgeError as exc:
                     failures += 1
+                    last_error = str(exc)
                     continue
                 if v.verdict != "unsure":
                     cache.put(key, v)
@@ -508,5 +511,6 @@ def contradiction_items(cands: list[Candidate], notes: dict[str, NoteText], judg
                                "superseded or correct it.")}
         items.append(item)
     if failures:
-        skipped.append(f"contradiction judge unreachable ({failures} pair(s) not judged)")
+        skipped.append(f"contradiction judge failed: {last_error} "
+                       f"({failures} pair(s) not judged)")
     return items, skipped

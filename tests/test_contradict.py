@@ -316,7 +316,7 @@ def test_judge_down_skips_without_failing(mem):
     cfg = ReviewConfig(memory_dir=mem, contradict_judge=C.LLMJudge(url, timeout=1))
     rep = run_review(cfg, StubSource(centroids()), now=NOW)
     assert not any(f["id"] == "contradiction" for f in rep["findings"])
-    assert any("judge unreachable" in s for s in rep["skipped"])
+    assert any("judge failed" in s for s in rep["skipped"])
 
 
 def test_notes_are_data_not_instructions(mem, llm):
