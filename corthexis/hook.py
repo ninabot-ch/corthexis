@@ -17,7 +17,10 @@ installed (``python3 corthexis/hook.py …``), or as ``corthexis hook …``.
 ``run`` posts the event to the running service (``POST {url}/api/recall/hook``, Bearer
 token) — warm, ~50-150 ms. If the service does not answer and the package is importable
 with ``CORTHEXIS_DATABASE_URL`` set, the recall runs in this process instead (~1 s). It
-never fails a turn: any error = no output, exit 0. Debug: ``CORTHEXIS_RECALL_DEBUG=1``::
+never fails a turn: any error = no output, exit 0.
+Single-user install (SQLite): the first turn recalls in process (cold, seconds) and starts
+``corthexis recall-daemon`` detached; the next turns ask it over a Unix socket (warm, ~0.1-0.3 s).
+``CORTHEXIS_DAEMON=0`` turns that off. Debug: ``CORTHEXIS_RECALL_DEBUG=1``::
 
     echo '{"hook_event_name":"UserPromptSubmit","session_id":"t","prompt":"how do we deploy?"}' \\
       | CORTHEXIS_RECALL_DEBUG=1 python3 corthexis/hook.py run
@@ -34,7 +37,9 @@ import io
 import json
 import os
 import shlex
+import socket
 import stat
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -149,8 +154,105 @@ def adapt(payload: dict, client: str) -> tuple[dict, str | None]:
     return payload, None
 
 
+# --------------------------------------------------------------------------- local daemon
+def runtime_dir() -> Path:
+    base = os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache")
+    d = Path(base) / "corthexis"
+    if len(str(d / "recall.sock")) > 100:      # sun_path is ~108 bytes: a short, private folder
+        import hashlib
+        import tempfile
+        d = Path(tempfile.gettempdir()) / f"cx-{os.getuid()}-{hashlib.sha1(str(d).encode()).hexdigest()[:8]}"
+    return d
+
+
+def socket_path() -> Path:
+    return runtime_dir() / "recall.sock"
+
+
+def pid_path() -> Path:
+    return runtime_dir() / "recall.pid"
+
+
+def log_path() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return Path(base) / "corthexis" / "daemon.log"
+
+
+def ensure_runtime_dir() -> Path:
+    d = runtime_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    if d.stat().st_uid != os.getuid():
+        raise PermissionError(f"{d} is not yours")
+    os.chmod(d, 0o700)
+    return d
+
+
+def daemon_enabled() -> bool:
+    return os.environ.get("CORTHEXIS_DAEMON", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def ask_daemon(raw: bytes, path=None, timeout: float = 5.0) -> bytes | None:
+    """The daemon's answer to one event (``b""`` = nothing to add); None = no daemon, or it
+    failed before answering (the caller recalls in process)."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.settimeout(min(timeout, 1.0))
+        s.connect(str(path or socket_path()))
+        s.settimeout(timeout)
+        s.sendall(raw)
+        s.shutdown(socket.SHUT_WR)
+        chunks = []
+        while True:
+            b = s.recv(65536)
+            if not b:
+                break
+            chunks.append(b)
+        return b"".join(chunks)
+    except socket.timeout:
+        _debug("daemon timed out")
+        return b""                  # busy: no second, slower try (as for the service)
+    except OSError as e:
+        _debug(f"no daemon: {e!r}")
+        return None
+    finally:
+        s.close()
+
+
+def _daemon_running() -> bool:
+    """A daemon holds the pidfile lock (it may still be loading its model)."""
+    import fcntl
+    try:
+        with open(pid_path(), "a+") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return True
+            fcntl.flock(f, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    return False
+
+
+def spawn_daemon() -> None:
+    """Start the recall daemon detached, for the next turns. Best effort."""
+    try:
+        if _daemon_running():
+            return
+        lp = log_path()
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ)
+        root = str(Path(__file__).resolve().parent.parent)
+        env["PYTHONPATH"] = root + os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else root
+        with open(lp, "ab") as log:
+            subprocess.Popen([sys.executable, "-m", "corthexis.daemon"], stdin=subprocess.DEVNULL,
+                             stdout=log, stderr=log, env=env, start_new_session=True, close_fds=True)
+    except Exception as e:  # noqa: BLE001
+        _debug(f"daemon not started: {e!r}")
+
+
 def _recall(raw: bytes) -> None:
-    """The recall for one event: the service if it answers, else in this process."""
+    """The recall for one event: the service if it answers, else the local daemon, else in
+    this process (which then starts the daemon for the next turns)."""
     if via_api(raw, load_config()):
         return
     try:
@@ -160,11 +262,23 @@ def _recall(raw: bytes) -> None:
         from corthexis import config as _config  # noqa: F401
         if not os.environ.get("CORTHEXIS_DATABASE_URL"):
             return
+        local = os.environ["CORTHEXIS_DATABASE_URL"].startswith("sqlite")
+        use_daemon = local and daemon_enabled()
+        if use_daemon:
+            out = ask_daemon(raw, timeout=float(os.environ.get("CORTHEXIS_DAEMON_TIMEOUT", "5")))
+            if out is not None:
+                if out.strip() not in (b"", b"{}"):
+                    sys.stdout.write(out.decode("utf-8"))
+                return
         from corthexis.recall import main as recall_main
     except Exception as e:  # noqa: BLE001 — package not installed: no recall, never a broken turn
         _debug(f"in-process recall unavailable: {e!r}")
         return
-    recall_main(io.StringIO(raw.decode("utf-8", "replace")))
+    try:
+        recall_main(io.StringIO(raw.decode("utf-8", "replace")))
+    finally:
+        if use_daemon:
+            spawn_daemon()
 
 
 def run(client: str = "claude") -> int:

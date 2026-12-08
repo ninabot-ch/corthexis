@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Warm local recall: `corthexis recall-daemon`.** In the single-user install the recall hook
+  reloaded Python and the ONNX model at every message (about 2.3 s on 16 cores with e5-small).
+  The hook now falls back to the in-process recall once, starts the daemon detached, and the
+  next messages are answered over a user-only Unix socket (about 0.08 s). One daemon at a
+  time (pidfile lock), idle exit after `CORTHEXIS_DAEMON_IDLE` seconds (default 1800), sees
+  notes indexed meanwhile, same output as `POST /api/recall/hook`; Codex / Gemini format
+  adaptation stays in the hook. `CORTHEXIS_DAEMON=0` disables it; a configured service still
+  wins. `recall.respond()` factors the hook's gates out of `recall.main`.
 - **`corthexis init [NOTES_DIR]`**: single-user setup with no Docker. Writes
   `~/.config/corthexis/config.env` (mode 600, never replaced without `--force`): notes folder,
   SQLite index URL, and the new `local` embedding profile (fastembed in process; MiniLM

@@ -489,6 +489,27 @@ class _LexicalOnly:
         return None
 
 
+def respond(payload: dict, get_recaller) -> dict:
+    """The hook output for one event, gates included (the ones of the command hook):
+    ``{}`` = nothing to add. ``get_recaller`` is called only when a search is needed — the
+    command hook builds one per process, the local daemon hands out its warm one."""
+    if not enabled():
+        return {}
+    # 3.2: CORTHEXIS_RECALL_PROJECTS=a,b scopes the recall; an app that requires a scope
+    # (CORTHEXIS_RECALL_REQUIRE_SCOPE=1, set by SOKKAN) gets NO recall without one
+    projects = _scope.from_env(env("RECALL_PROJECTS"))
+    if projects is None and env_bool("RECALL_REQUIRE_SCOPE", False):
+        return {}
+    event = payload.get("hook_event_name")
+    if event == "PreToolUse" and payload.get("tool_name") not in SUBAGENT_TOOLS:
+        return {}
+    if event == "UserPromptSubmit" and _skip_reason(payload.get("prompt") or "", 1):
+        return {}                     # no store connection for a slash command
+    return hook_output(payload, get_recaller(),
+                       session_id=env("RECALL_SESSION_ID") or payload.get("session_id"),
+                       projects=projects)
+
+
 def main(stdin=None, stdout=None) -> int:
     """Command hook: read the hook JSON on stdin, print the hook output. Never fails."""
     stdin = stdin or sys.stdin
@@ -498,38 +519,29 @@ def main(stdin=None, stdout=None) -> int:
         payload = json.load(stdin)
     except Exception:  # noqa: BLE001
         return 0
-    if not enabled():
-        return 0
-    # 3.2: CORTHEXIS_RECALL_PROJECTS=a,b scopes the recall; an app that requires a scope
-    # (CORTHEXIS_RECALL_REQUIRE_SCOPE=1, set by SOKKAN) gets NO recall without one
-    projects = _scope.from_env(env("RECALL_PROJECTS"))
-    if projects is None and env_bool("RECALL_REQUIRE_SCOPE", False):
-        return 0
-    event = payload.get("hook_event_name")
-    if event == "PreToolUse" and payload.get("tool_name") not in SUBAGENT_TOOLS:
-        return 0
-    if event == "UserPromptSubmit" and _skip_reason(payload.get("prompt") or "", 1):
-        return 0                      # no store connection for a slash command
-    recaller = None
-    try:
+    made: list[Recaller] = []
+
+    def get_recaller() -> Recaller:
         import logging
 
         logging.getLogger("httpx").setLevel(logging.WARNING)
-        recaller = default_recaller()
+        r = default_recaller()
+        made.append(r)
         if debug:
-            recaller.log = lambda m: print(f"[recall] {m}", file=sys.stderr)
-        out = hook_output(payload, recaller,
-                          session_id=env("RECALL_SESSION_ID") or payload.get("session_id"),
-                          projects=projects)
+            r.log = lambda m: print(f"[recall] {m}", file=sys.stderr)
+        return r
+
+    try:
+        out = respond(payload, get_recaller)
         if out:
             stdout.write(json.dumps(out, ensure_ascii=False))
     except Exception as e:  # noqa: BLE001 — a hook never breaks the turn
         if debug:
             print(f"[recall] error: {e!r}", file=sys.stderr)
     finally:
-        if recaller is not None:
+        for r in made:
             try:
-                recaller.store.close()
+                r.store.close()
             except Exception:  # noqa: BLE001
                 pass
     return 0

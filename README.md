@@ -54,9 +54,16 @@ this file; `init` never replaces an existing `config.env` without `--force`.
 
 `corthexis connect` is idempotent, removes only what it wrote, copies a file to `<file>.bak`
 before rewriting it, never writes a token, and `--dry-run` shows the diff. Undo:
-`corthexis disconnect claude-code`. In this mode the recall hook runs in the hook process
-(no service): each hook process loads the model (4-13 s on a small host, measured for 2.1.2), so
-every message can be slow; the hook budget is 30 s.
+`corthexis disconnect claude-code`. In this mode there is no service, so the recall hook does it itself: the first message of a
+session recalls in the hook process (it loads the model: about 2.3 s with `e5-small` on a 16-core
+host; slower on a laptop) and starts a small background
+daemon, `corthexis recall-daemon`. The next messages ask the daemon over a Unix socket
+(`$XDG_RUNTIME_DIR/corthexis/recall.sock`, folder 0700, socket 0600: only you) and get their
+recall in about 0.08 s, end to end. Nothing to configure: the daemon sees notes you index
+meanwhile, exits by itself after 30 minutes without a message (`CORTHEXIS_DAEMON_IDLE`, in
+seconds), logs to `~/.local/state/corthexis/daemon.log`, and any problem falls back to the
+in-process recall. `corthexis recall-daemon --status|--stop`; `CORTHEXIS_DAEMON=0` turns it
+off. A configured service (`CORTHEXIS_URL` + token) always takes priority.
 
 | Tool | `corthexis connect …` | Level | Recall at every message | Status |
 |---|---|---|---|---|
