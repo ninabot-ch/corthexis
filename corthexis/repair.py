@@ -6,7 +6,7 @@ exactly what will happen. ``apply()`` refuses (``Conflict``) if any file changed
 the proposal was computed — a sister session may have written it in the meantime —
 and keeps a copy of every file it overwrites or removes in ``backup_dir``.
 
-Four repairs, the ones three agents did by hand on 02.10.2026:
+Five repairs, the first four are what three agents did by hand on 02.10.2026:
 
 * ``relink``  — a broken ``[[old]]`` points to the note that replaced it, in every note
   that cites it (label and section kept);
@@ -15,7 +15,10 @@ Four repairs, the ones three agents did by hand on 02.10.2026:
 * ``rename``  — a note gets back to the convention (kebab-case name, file
   ``<name with _>.md``), links are rewritten;
 * ``close``   — a dormant project is closed: a dated line at the top of its body says so,
-  its date is refreshed.
+  its date is refreshed;
+* ``supersede`` — two notes contradict each other: a dated line at the top of the older
+  one points to the newer (« ⚠️ Superseded by [[newer]] on <date> : <fact> »). Its date is
+  NOT refreshed (it must not look newer than the note that replaces it).
 
 Links are only rewritten outside code spans and blocks (``[[x]]`` in code is an example).
 """
@@ -34,6 +37,7 @@ from .notes import FM_RE, INDEX_FILENAME, filename_for, parse_note, slugify
 CODE_SPLIT = re.compile(r"(```.*?```|~~~.*?~~~|`[^`\n]*`)", re.S)
 LINK_FULL = re.compile(r"\[\[([^\]|#]+)([^\]]*)\]\]")
 CLOSE_STAMP = "> **Closed on {date}** — {reason}"
+SUPERSEDE_STAMP = "> ⚠️ Superseded by [[{newer}]] on {date} : {fact}"
 
 
 class RepairError(ValueError):
@@ -259,6 +263,34 @@ def propose_close(mem_dir: Path, name: str, reason: str = "",
                     "A dated line at the top of the note says the project is closed; its date "
                     "is refreshed so it no longer reads as pending.",
                     [FileChange(fname, text, new)], {"name": n.name, "reason": reason})
+
+
+def propose_supersede(mem_dir: Path, older: str, newer: str, fact: str = "",
+                      now: datetime.datetime | None = None) -> Proposal:
+    """Say, at the top of ``older``, that ``newer`` replaces what it states. Only the older
+    note is changed; the human who approves the diff decides whether it is right."""
+    if slugify(older) == slugify(newer):
+        raise RepairError("a note cannot supersede itself")
+    files = _files(mem_dir)
+    fo, fn = _file_of(mem_dir, older, files), _file_of(mem_dir, newer, files)
+    text = files[fo]
+    no, nn = parse_note(text, fo), parse_note(files[fn], fn)
+    if re.search(rf"Superseded by \[\[{re.escape(nn.name)}[\]|#]", text, re.I):
+        raise RepairError(f"{no.name} already says it is superseded by {nn.name}")
+    date = ((nn.modified or "")[:10] if re.match(r"\d{4}-\d{2}-\d{2}", nn.modified or "")
+            else _today(now))
+    fact = " ".join((fact or nn.description or "see the newer note").split())[:300]
+    stamp = SUPERSEDE_STAMP.format(newer=nn.name, date=date, fact=fact)
+    m = FM_RE.search(text)
+    if m:
+        new = text[:m.end()] + "\n" + stamp + "\n\n" + text[m.end():].lstrip("\n")
+    else:
+        new = stamp + "\n\n" + text
+    return Proposal("supersede", f"Mark “{no.name}” superseded by “{nn.name}”",
+                    f"A dated line at the top of “{no.name}” points to “{nn.name}”, which states "
+                    "the current fact. Nothing else changes.",
+                    [FileChange(fo, text, new)],
+                    {"older": no.name, "newer": nn.name, "fact": fact})
 
 
 # ---------------------------------------------------------------------------- apply
