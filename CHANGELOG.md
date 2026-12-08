@@ -20,6 +20,20 @@
   `<!-- corthexis:begin/end -->` block, which `disconnect` removes.
 - `server.json` (official MCP registry format, PyPI package, stdio) and a manual-only
   `mcp-registry.yml` workflow. Nothing is published: the package is not on PyPI yet.
+- **Review: `contradiction` finding.** Two notes of the same project that state incompatible
+  facts (« deploys go through X » vs « we no longer deploy through X since… »). Stage a, free:
+  close pairs (cosine from `CORTHEXIS_REVIEW_CONTRADICT_LOW`=0.72 up to the duplicate
+  threshold) sharing rare tokens, with a divergence signal (different numbers / ports /
+  versions, or a « no longer / replaced / désormais / n'est plus » marker on one side only),
+  ranked and capped (`CORTHEXIS_REVIEW_CONTRADICT_MAX`=20). Without a model only strong
+  candidates come out, severity *info* ("possible contradiction": a guess must not sink the
+  score). Stage b, optional: `CORTHEXIS_CONTRADICT_LLM_URL` (+ `_MODEL`, `_KEY`, `_TIMEOUT`),
+  any OpenAI-compatible endpoint, judges each pair with the notes passed as data; only
+  `contradiction` verdicts come out (severity *warn*, with both facts, the newer note and a
+  suggestion). Verdicts are cached by (hash A, hash B, model) in the review history. Off with
+  `CORTHEXIS_REVIEW_CONTRADICTIONS=0`. New repair `supersede` (proposal + approval, dashboard
+  button): « ⚠️ Superseded by [[newer]] on <date> : <fact> » at the top of the older note.
+  Nothing is ever rewritten automatically; no existing threshold or weight changed.
 - **`corthexis init [NOTES_DIR]`**: single-user setup with no Docker. Writes
   `~/.config/corthexis/config.env` (mode 600, never replaced without `--force`): notes folder,
   SQLite index URL, and the new `local` embedding profile (fastembed in process;

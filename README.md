@@ -192,7 +192,7 @@ Each check is a failure that happened in production before it was written down:
 | structure | unreadable header, no description, no type, file outside the naming convention, very long notes |
 | graph | `[[links]]` to missing notes (a replacement is suggested from renames), isolated notes |
 | dates | notes without a date, reconstructed dates, a whole folder rewritten at once |
-| drift | dormant projects still open, a description corrected but not the body, near duplicates |
+| drift | dormant projects still open, a description corrected but not the body, near duplicates, **contradictions** between notes (heuristic candidates; an optional local LLM judge via `CORTHEXIS_CONTRADICT_LLM_URL` confirms them; `CORTHEXIS_REVIEW_CONTRADICTIONS=0` to disable; the fix is a proposed « Superseded by » line, never an automatic rewrite) |
 | security | key-shaped strings (kind and line only, never the value), text giving orders to the agent |
 | recall | regressions of the bench |
 

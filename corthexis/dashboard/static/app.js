@@ -355,6 +355,7 @@
     if (f.action === "merge" && it.other) return b(t("act_merge"), { kind: "merge", keep: String(it.note), drop: String(it.other) });
     if (f.action === "rename") return b(t("act_rename", { to: esc(it.name || "") }), { kind: "rename", note: String(it.note), new_name: String(it.name || "") });
     if (f.action === "close") return b(t("act_close"), { kind: "close", note: String(it.note) });
+    if (f.action === "supersede" && it.older && it.newer) return b(t("act_supersede", { to: esc(it.newer) }), { kind: "supersede", older: String(it.older), newer: String(it.newer), fact: String(it.newer_fact || "") });
     return "";
   }
   function findingItems(f, only) {

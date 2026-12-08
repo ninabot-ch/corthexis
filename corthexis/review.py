@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Iterable, Protocol
 
 from .config import env, env_bool, env_int, env_list
+from . import contradict as _contradict
 from .contract import SeenRecord
 from .dates import parse_dt, utcnow
 from .drift import check_versions
@@ -174,6 +175,14 @@ class ReviewConfig:
     # "<name with _>.md" until the corpus is normalised.
     accept_kebab_files: bool = False
     max_items: int = 200
+    # contradictions (corthexis.contradict): CORTHEXIS_REVIEW_CONTRADICTIONS=0 turns them off
+    contradictions: bool = True
+    contradict_low: float = 0.72        # candidates: cosine from here up to dup_cosine
+    contradict_k: int = 8               # neighbours examined per note
+    contradict_max: int = 20            # candidate pairs kept (and judged) per review
+    contradict_min_score: float = 0.5   # a candidate below this is not a candidate
+    contradict_strong: float = 0.7      # without a judge, only candidates from here are reported
+    contradict_judge: object | None = None   # a contradict.LLMJudge; from_env reads the URL
 
     @classmethod
     def from_env(cls, **overrides) -> "ReviewConfig":
@@ -195,6 +204,13 @@ class ReviewConfig:
             dead_path_roots=[Path(p).expanduser() for p in env_list("DEAD_PATH_ROOTS", ":")],
             dead_path_prefixes=tuple(env_list("DEAD_PATH_PREFIXES")),
             accept_kebab_files=env_bool("REVIEW_ACCEPT_KEBAB_FILES", False),
+            contradictions=env_bool("REVIEW_CONTRADICTIONS", True),
+            contradict_low=f("REVIEW_CONTRADICT_LOW", 0.72),
+            contradict_k=env_int("REVIEW_CONTRADICT_K", 8),
+            contradict_max=env_int("REVIEW_CONTRADICT_MAX", 20),
+            contradict_min_score=f("REVIEW_CONTRADICT_MIN_SCORE", 0.5),
+            contradict_strong=f("REVIEW_CONTRADICT_STRONG", 0.7),
+            contradict_judge=_contradict.LLMJudge.from_env(),
         )
         for k, v in overrides.items():
             setattr(cfg, k, v)
@@ -811,7 +827,7 @@ def _drift_is_correction(d) -> bool:
 
 def run_review(cfg: ReviewConfig, source: ReviewSource | None = None, *,
                chain: list[Finding] | None = None, notes: list[CorpusNote] | None = None,
-               now: datetime.datetime | None = None) -> dict:
+               now: datetime.datetime | None = None, history=None) -> dict:
     """Every check in one pass. Returns a JSON-serialisable report."""
     t0 = time.monotonic()
     now = now or utcnow()
@@ -1086,6 +1102,11 @@ def run_review(cfg: ReviewConfig, source: ReviewSource | None = None, *,
                 remedy="Merge them, or make one point to the other: two notes that say the same "
                        "thing end up contradicting each other."))
 
+    if cfg.contradictions and source is not None:
+        f = _contradiction_finding(cfg, source, by_name, indexed, skipped, history)
+        if f is not None:
+            add(f)
+
     # --- security
     leaks = []
     injections = []
@@ -1142,6 +1163,55 @@ def run_review(cfg: ReviewConfig, source: ReviewSource | None = None, *,
         "findings": [asdict(f) for f in findings],
         "flags": flags,
     }
+
+
+def _contradiction_finding(cfg: ReviewConfig, source, by_name: dict[str, CorpusNote],
+                           indexed: dict[str, IndexedNote], skipped: list[str],
+                           history) -> Finding | None:
+    """Notes of the project that state incompatible facts (corthexis.contradict).
+
+    Weight: no new weight. Without a judge the finding is **info** (weight 1: five pairs cost
+    ~1.6 points) because the candidates are heuristic and a low-confidence guess must not
+    sink the score; judged by a model it is **warn** (weight 5, ``contradict_max`` pairs at
+    most: <= 10 points), the same as an unfixed description drift."""
+    try:
+        cents = source.centroids()
+    except Exception as exc:  # noqa: BLE001
+        skipped.append(f"contradictions ({str(exc)[:80]})")
+        return None
+    texts: dict[str, _contradict.NoteText] = {}
+    for name, n in by_name.items():
+        if name not in cents:
+            continue
+        ix = indexed.get(name)
+        when = parse_dt(ix.modified) if ix and ix.modified else parse_dt(n.parsed.modified)
+        if when is None:
+            when = datetime.datetime.fromtimestamp(n.mtime, datetime.timezone.utc)
+        texts[name] = _contradict.prepare(name, n.description, n.body, when)
+    cands = _contradict.find_candidates(
+        texts, cents, low=cfg.contradict_low, high=cfg.dup_cosine, k=cfg.contradict_k,
+        min_score=cfg.contradict_min_score, limit=cfg.contradict_max)
+    judge = cfg.contradict_judge
+    if judge is None:
+        cands = [c for c in cands if c.score >= cfg.contradict_strong]
+    if not cands:
+        return None
+    items, sk = _contradict.contradiction_items(cands, texts, judge, history)
+    skipped.extend(sk)
+    if not items:
+        return None
+    judged = judge is not None
+    notes = sorted({x for it in items for x in (it["note"], it["other"])})
+    head = "; ".join(f"{it['note']} <-> {it['other']}" for it in items[:4])
+    return Finding(
+        "contradiction", "warn" if judged else "info", "drift",
+        "Notes that contradict each other" if judged else "Possible contradiction between notes",
+        f"{len(items)} pair(s) of notes state incompatible facts about the same subject"
+        + ("" if judged else " (heuristic, not judged by a model)") + f": {head}"
+        + ("…" if len(items) > 4 else ""),
+        notes=notes, count=len(items), items=items, action="supersede", judgement=True,
+        remedy="Read both, keep the current fact, and mark the older note « Superseded by "
+               "[[newer]] » (a repair is proposed) or correct it. Nothing is rewritten for you.")
 
 
 def health_score(findings: Iterable[Finding | dict]) -> int:
@@ -1424,9 +1494,16 @@ def main(argv: list[str] | None = None) -> int:
         source = SqliteSource(args.sqlite)
     elif env("DATABASE_URL"):
         from .storebase import open_store
-        source = source_for(open_store())
+        store = open_store()
+        source = source_for(store)
     chain = chain_checks(ChainConfig.from_env()) if args.chain else []
-    rep = run_review(cfg, source, chain=chain)
+    hist = None
+    if source is not None and not args.sqlite:
+        try:
+            hist = history_for(store)
+        except Exception:  # noqa: BLE001
+            hist = None
+    rep = run_review(cfg, source, chain=chain, history=hist)
     json.dump(rep, sys.stdout, ensure_ascii=False, indent=1)
     print()
     return 1 if rep["counts"]["crit"] else 0
