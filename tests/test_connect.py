@@ -278,6 +278,7 @@ def test_hook_run_loads_config_env_for_in_process_recall(home, tmp_path):
                         "prompt": "how do we deploy?"})
     env = {k: v for k, v in os.environ.items() if not k.startswith("CORTHEXIS_")}
     env["CORTHEXIS_RECALL_DEBUG"] = "1"
+    env["CORTHEXIS_DAEMON"] = "0"      # this test is about config.env, not the daemon
     script = Path(hook.__file__)
     r = subprocess.run([sys.executable, str(script), "run"], input=event, text=True,
                        capture_output=True, env=env, timeout=60)
