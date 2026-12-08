@@ -16,6 +16,7 @@
     corthexis migrate status|run|approve …   from a SQLite index (CortHeXis 1.x, SOKKAN 2.x)
     corthexis models setup|status|terms …    licence decision and model download
     corthexis profile                  recommended memory profile for this machine
+    corthexis recall-daemon            warm local recall over a Unix socket (started by the hook)
     corthexis hook install|uninstall|show|run   recall hook for Claude Code
     corthexis notify-test              send a test message to the configured channels
 
@@ -181,6 +182,9 @@ def main(argv: list[str] | None = None) -> int:
         return m(rest)
     if cmd == "hook":
         from .hook import main as m
+        return m(rest)
+    if cmd == "recall-daemon":
+        from .daemon import main as m
         return m(rest)
     if cmd == "init":
         from .init import main as m
