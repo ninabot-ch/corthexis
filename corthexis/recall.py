@@ -451,9 +451,9 @@ def hook_output(payload: dict, recaller: Recaller, *, session_id: str | None = N
 def default_recaller(*, profile: str | None = None) -> Recaller:
     """Store + embedder from the environment (one pooled connection: a hook process)."""
     from . import embed
-    from .store import Store
+    from .storebase import open_store
 
-    store = Store(min_size=1, max_size=2, migrate=False, connect_timeout=2.0)
+    store = open_store(min_size=1, max_size=2, migrate=False, connect_timeout=2.0)
     try:
         prof = profile or embed.current_profile()
     except ValueError:

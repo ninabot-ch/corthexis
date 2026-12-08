@@ -1,6 +1,7 @@
-"""Integration tests of memory/core/store.py against a real Postgres + pgvector.
+"""Integration tests of the memory store, on both backends: corthexis/store.py against a real
+Postgres + pgvector, and corthexis/sqlitestore.py (always run, one file in tmp_path).
 
-Skipped unless CORTHEXIS_TEST_PG_DSN points at a server where the test may create and drop
+The Postgres runs are skipped unless CORTHEXIS_TEST_PG_DSN points at a server where the test may create and drop
 databases, e.g. an ephemeral container::
 
     docker run -d --name sokkan-v3-store-pg --memory 1g -p 127.0.0.1:55432:5432 \\
@@ -9,20 +10,15 @@ databases, e.g. an ephemeral container::
 """
 import datetime
 import math
-import os
-import uuid
 
 import numpy as np
 import pytest
 
-psycopg = pytest.importorskip("psycopg")
-pytest.importorskip("pgvector")
-pytest.importorskip("psycopg_pool")
-
-from corthexis import search as rk  # noqa: E402
-from corthexis.contract import IndexStore, SeenRecord  # noqa: E402
-from corthexis.store import (  # noqa: E402
-    ChunkRecord, DimensionMismatch, NoteRecord, SearchConfig, Store, StoreError)
+from corthexis import search as rk
+from corthexis.contract import IndexStore, SeenRecord
+from corthexis.contract import ChunkRecord, NoteRecord
+from corthexis.storebase import DimensionMismatch, SearchConfig, StoreError
+from store_backends import Backend, backend_params, lex_df
 
 
 def N(name, description="", *, type="project", priority=0, source_path=None, modified=None,
@@ -30,23 +26,17 @@ def N(name, description="", *, type="project", priority=0, source_path=None, mod
     return NoteRecord(name, description, type, priority, source_path or f"/notes/{name}.md",
                       modified, modified_source, body)
 
-DSN = os.environ.get("CORTHEXIS_TEST_PG_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN, reason="CORTHEXIS_TEST_PG_DSN not set (needs Postgres)")
 
-
-@pytest.fixture()
-def store():
-    name = "cx_test_" + uuid.uuid4().hex[:10]
-    with psycopg.connect(DSN, autocommit=True) as con:
-        con.execute(f"CREATE DATABASE {name}")
-    dsn = DSN.rsplit("/", 1)[0] + "/" + name
-    s = Store(dsn)
+@pytest.fixture(params=backend_params)
+def store(request, tmp_path):
+    """A fresh store of each backend (Postgres skipped without CORTHEXIS_TEST_PG_DSN)."""
+    b = Backend(request.param, tmp_path)
+    s = b.open()
     try:
         yield s
     finally:
         s.close()
-        with psycopg.connect(DSN, autocommit=True) as con:
-            con.execute(f"DROP DATABASE {name} WITH (FORCE)")
+        b.cleanup()
 
 
 # --------------------------------------------------------------------------- corpus
@@ -153,7 +143,7 @@ def _load(store, notes, dim=DIM, identity="test:model@32"):
 # --------------------------------------------------------------------------- tests
 
 def test_migrate_is_idempotent(store):
-    assert store.schema_version() == max(v for v, _, _ in Store.migrations())
+    assert store.schema_version() == max(v for v, _, _ in type(store).migrations())
     assert store.migrate() == []
 
 
@@ -203,6 +193,8 @@ def test_approximate_path_matches_exact_on_small_corpus(store):
 
 
 def test_hnsw_index_is_used_on_large_generation(store):
+    if store.backend != "postgres":
+        pytest.skip("no HNSW index in SQLite (exact scan)")
     notes, _ = _corpus()
     g = _load(store, notes)
     with store.pool.connection() as con:
@@ -303,8 +295,7 @@ def test_upsert_replace_delete_and_idf_stats(store):
     store.upsert_note(N("beta", "second"), [ChunkRecord(0, "zebra", [0, 0, 1, 0])], g.id)
 
     def df():
-        with store.pool.connection() as con:
-            return {r["token"]: r["df"] for r in con.execute("SELECT token, df FROM lex_df")}
+        return lex_df(store)
 
     d = df()
     assert d[""] == 2 and d["zebra"] == 2 and d["giraffe"] == 1
@@ -381,9 +372,7 @@ def test_recall_log(store):
     store.record_seen(_seen(notes[0][0].name, "fp-x", "2026-05-01T00:00:00+00:00"))
     hits = store.search(queries[0][0], queries[0][1], 3)
     assert store.log_recall("prompt", hits, session_id="s1", query=queries[0][1]) == 3
-    with store.pool.connection() as con:
-        rows = con.execute("SELECT note_name, rank, generation_id FROM recall_log "
-                           "ORDER BY rank").fetchall()
+    rows = sorted(store.recall_log(), key=lambda r: r["rank"])
     assert [r["rank"] for r in rows] == [1, 2, 3] and rows[0]["generation_id"] == hits[0].generation
 
 

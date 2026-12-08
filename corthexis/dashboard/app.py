@@ -95,7 +95,7 @@ def require_write(request: Request) -> str:
 # ----------------------------------------------------------------------------- review
 
 def source():
-    return rv.PgSource(service.get_store())
+    return rv.source_for(service.get_store())
 
 
 _history: dict = {"obj": None}
@@ -103,7 +103,7 @@ _history: dict = {"obj": None}
 
 def history():
     if _history["obj"] is None:
-        _history["obj"] = rv.PgHistory(service.get_store())
+        _history["obj"] = rv.history_for(service.get_store())
     return _history["obj"]
 
 
@@ -797,6 +797,8 @@ def api_bench_add(request: Request, body: QuestionIn):
                             author=user)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    except RuntimeError as e:  # StoreError: the bench needs the Postgres store
+        raise HTTPException(503, f"bench unavailable: {e}") from e
     return J(q.as_dict())
 
 

@@ -26,6 +26,27 @@
   offered by default only for a local single-user memory (SQLite index, no scope or one
   project); a server (Postgres) install stays read-only over MCP unless
   `CORTHEXIS_MCP_WRITE=1`. `CORTHEXIS_MCP_WRITE=1|0` always decides.
+- **A SQLite store: CortHeXis without Docker or Postgres.**
+  `CORTHEXIS_DATABASE_URL=sqlite:////abs/path/index.db` (or `sqlite:///relative.db`) keeps
+  the whole index in one SQLite file (WAL), with the standard library's `sqlite3` and numpy
+  only — no new dependency. Same surface and semantics as the Postgres store for everything
+  the indexer, the recall hook (including its in-process fallback), the MCP server and the
+  dashboard read: versions and dates, generations, projects and levels, links, recall and
+  access logs, the review (its history lives in the same file). The search is the same
+  hybrid ranking: embeddings are kept as float16 like pgvector's `halfvec`, the dense side
+  is an exact numpy scan of the generation's chunks (cached in memory, reloaded when the
+  file changes), the lexical side the same IDF head/body score. On a corpus below
+  20 000 chunks, where Postgres also scans exactly, both stores return the same top k
+  (parity test on the bench corpus + `examples/agent-memory`).
+  Limits: one user (one writer at a time), no HNSW (brute force: ~1 ms per search at
+  800 notes / 2 900 chunks of 768 dims, ~17 ms at 12 000 notes / 42 000 chunks, plus a
+  one-off load of the cache), the recall bench and the profile switches stay Postgres-only.
+  A Postgres URL behaves exactly as before.
+- `corthexis.storebase.open_store()` picks the backend from the URL; every caller opens its
+  store through it. `Generation`, `SearchConfig`, `StoreError`, `ProjectView` moved to
+  `corthexis.storebase` (still importable from `corthexis.store`).
+- The store, truth-suite, recall, scope, levels and review tests run on both backends: the
+  SQLite runs need no Postgres, so they always run.
 
 ## 2.1.3 — 2026-11-18
 

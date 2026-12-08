@@ -142,6 +142,9 @@ def configured_target() -> Target:
 
 
 def record_target(store, generation: int, target: Target) -> None:
+    if getattr(store, "backend", "postgres") == "sqlite":
+        store.record_generation_target(int(generation), target.profile, target.as_dict())
+        return
     from psycopg.types.json import Jsonb
 
     with store.pool.connection() as con:
@@ -153,6 +156,8 @@ def record_target(store, generation: int, target: Target) -> None:
 
 
 def target_of(store, generation: int) -> Target | None:
+    if getattr(store, "backend", "postgres") == "sqlite":
+        return Target.from_dict(store.generation_target(int(generation)))
     with store.pool.connection() as con:
         r = con.execute("SELECT target FROM generation_profiles WHERE generation_id = %s",
                         (int(generation),)).fetchone()

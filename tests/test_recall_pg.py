@@ -8,21 +8,15 @@ import hashlib
 import math
 import os
 import time
-import uuid
 
 import pytest
-
-psycopg = pytest.importorskip("psycopg")
-pytest.importorskip("pgvector")
 
 from corthexis import bench_recall as B  # noqa: E402
 from corthexis import recall as R  # noqa: E402
 from corthexis.indexer import IndexConfig, IndexRunner, corpus_signature  # noqa: E402
 from corthexis.search import tokens  # noqa: E402
-from corthexis.store import Store  # noqa: E402
-
-DSN = os.environ.get("CORTHEXIS_TEST_PG_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN, reason="CORTHEXIS_TEST_PG_DSN not set (needs Postgres)")
+from corthexis.storebase import open_store as Store  # noqa: E402
+from store_backends import Backend, backend_params  # noqa: E402
 
 
 class BowEmbedder:
@@ -52,14 +46,12 @@ class BowEmbedder:
         return None
 
 
-@pytest.fixture()
-def dsn():
-    name = "cx_recall_" + uuid.uuid4().hex[:10]
-    with psycopg.connect(DSN, autocommit=True) as con:
-        con.execute(f"CREATE DATABASE {name}")
-    yield DSN.rsplit("/", 1)[0] + "/" + name
-    with psycopg.connect(DSN, autocommit=True) as con:
-        con.execute(f"DROP DATABASE {name} WITH (FORCE)")
+@pytest.fixture(params=backend_params)
+def dsn(request, tmp_path):
+    """A new database of each backend (Postgres skipped without CORTHEXIS_TEST_PG_DSN)."""
+    b = Backend(request.param, tmp_path)
+    yield b.dsn()
+    b.cleanup()
 
 
 @pytest.fixture()

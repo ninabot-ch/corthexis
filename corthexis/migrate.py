@@ -701,9 +701,9 @@ def main(argv: list[str] | None = None) -> int:
         print(p.read_text(encoding="utf-8") if p.exists() else '{"status": "pending"}')
         return 0
     from . import embed
-    from .store import Store
+    from .storebase import open_store
 
-    with Store() as store:
+    with open_store() as store:
         mig = Migration(args.memory_dir, args.work_dir, store, embed.get,
                         legacy_db=args.legacy_db, policy=args.policy, grace=args.grace)
         if args.command == "approve":

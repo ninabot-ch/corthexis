@@ -853,9 +853,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("new", type=int)
     a = ap.parse_args(argv)
 
-    from .store import Store
+    from .storebase import open_store
 
-    store = Store(a.dsn)
+    store = open_store(a.dsn)
     try:
         if a.cmd == "run":
             from . import embed
