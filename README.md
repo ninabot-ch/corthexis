@@ -199,7 +199,7 @@ Everything shown on [corthexis.com](https://corthexis.com) and on the
 |---|---|---|
 | Engine: store, hybrid search, reranker, dates and provenance | ✓ | ✓ (same code) |
 | Recall at every turn and in sub-agents (Claude Code hook) | ✓ `corthexis hook install` | ✓ in every session it starts |
-| MCP `memory_search` / `memory_get` (stdio, HTTP + Bearer) | ✓ | ✓ |
+| MCP `memory_search` / `memory_get` / `memory_write` (stdio, HTTP + Bearer) | ✓ | ✓ |
 | Review: score, findings, history, digest, repairs with approval | ✓ | ✓ CortHeXis tab |
 | Dashboard: graph, recall, health, bench | ✓ `corthexis serve` | ✓ CortHeXis tab |
 | Recall bench, gated profile/model switch | ✓ `corthexis eval` | ✓ + Magnitude memory card |

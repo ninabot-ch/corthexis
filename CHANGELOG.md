@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **`memory_write` (MCP) and `corthexis write`: a write path that prevents what the review
+  finds afterwards.** Create / update / append a note file (frontmatter with a `>-`
+  description, kebab-case name, atomic write, path kept inside the notes folder). A `create`
+  very close to an existing note (the review's duplicate threshold) is refused with the
+  candidates; a body above the review's giant-note size warns, above 2x is refused; an obvious
+  secret is refused; a write outside the caller's project scope is refused. The tool is
+  offered by default for a single-user memory (no scope, or one project) and off when several
+  projects are configured; `CORTHEXIS_MCP_WRITE=1|0` decides.
+
 ## 2.1.3 — 2026-11-18
 
 - **A note written after indexing began is dated, even while the history is still empty.**
