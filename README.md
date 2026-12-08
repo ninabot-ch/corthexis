@@ -1,5 +1,7 @@
 # CortHeXis
 
+<!-- mcp-name: io.github.ninabot-ch/corthexis -->
+
 **A memory for AI agents that reads itself back.**
 
 Your agents forget between sessions, and they do not fail loudly when they do: they just
@@ -66,7 +68,18 @@ every message can be slow; the hook budget is 30 s.
 | Claude Code | `claude-code` | auto | `UserPromptSubmit`, sub-agents via `PreToolUse` | the reference |
 | OpenAI Codex CLI | `codex` | auto | `UserPromptSubmit`, `SubagentStart` | config and hooks read back by Codex 0.173.0; you approve the hooks in `/hooks`; no end-to-end turn run |
 | Gemini CLI | `gemini` | auto (experimental) | `BeforeAgent` | from the documentation, **not tested** on a real install |
-| Cursor, VS Code Copilot, Cline, Zed, Continue | `print` | guided (print + rules file) | no per-message hook that can inject | `connect print` gives the `mcpServers` block to paste; the rules file is yours to write |
+| Cursor | `cursor` | guided (MCP + rules file) | no per-message hook that can inject | user: `~/.cursor/mcp.json`; project: `.cursor/mcp.json` + `.cursor/rules/corthexis.mdc` (`alwaysApply`); no global rules file is verified, none written |
+| VS Code Copilot | `vscode` | guided (MCP + rules file) | no per-message hook that can inject | user: `code --add-mcp` (nothing written if `code` is absent); project: `.vscode/mcp.json` + a block in `.github/copilot-instructions.md` |
+| Cline | `cline` | guided (MCP + rules file) | no per-message hook that can inject | user: Cline CLI settings (the VS Code extension has its own file: paste `connect print`) + `~/Documents/Cline/Rules/corthexis.md`; project: `.clinerules/corthexis.md` only |
+| Zed | `zed` | guided (print) | no hook | prints the `context_servers` block and the rules text; writes nothing (settings location and `.rules` not verified) |
+| Codex, Copilot, Cline, Goose, Cursor (rules only) | `agents-md` | guided (rules) | no | a delimited block in `./AGENTS.md` (`--scope project`) |
+| Continue, any other MCP client | `print` | guided (print) | no per-message hook that can inject | `connect print` gives the `mcpServers` block to paste |
+
+The rules text tells the agent to call `memory_search` / `memory_get` before a task and
+`memory_write` for durable facts. In a project it is a versioned file: no token, no absolute path
+(the server entry is the bare `corthexis`, which must be on the PATH). A shared file
+(`AGENTS.md`, `copilot-instructions.md`) only gets a `<!-- corthexis:begin -->…<!-- corthexis:end -->`
+block; `disconnect` removes that block and nothing else.
 
 `corthexis connect --list` shows the connectors and their level. Any other MCP client:
 `corthexis connect print`. Search-only means the agent can call `memory_search` and

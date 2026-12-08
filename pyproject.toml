@@ -33,7 +33,7 @@ dependencies = [
 legacy = ["fastembed>=0.4"]
 # single-user install (`corthexis init`): embeddings in process
 local = ["fastembed>=0.4"]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "ruff>=0.6", "jsonschema>=4"]
 
 [project.urls]
 Homepage = "https://corthexis.com"
