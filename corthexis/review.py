@@ -535,6 +535,51 @@ class PgSource:
         return {r["old"]: r["heirs"][0] for r in rows if len(r["heirs"]) == 1}
 
 
+class SQLiteStoreSource:
+    """``corthexis.sqlitestore.SQLiteStore`` (zero-config mode): same reads as PgSource,
+    near duplicates computed exactly (the SQLite store serves small corpora)."""
+    label = "SQLite store"
+
+    def __init__(self, store, generation: int | None = None, project: str = "default"):
+        self.store = store
+        self.generation = generation
+        self.project = project
+
+    def indexed(self):
+        return {r["name"]: IndexedNote(r["name"], r["description"], r["modified"],
+                                       r["modified_source"], r["body"], float(r["at"]),
+                                       int(r["chunks"]))
+                for r in self.store.review_notes(self.project)}
+
+    def versions(self, name, limit=20):
+        return self.store.note_versions(name, limit, self.project)
+
+    def centroids(self):
+        return {k: _mean([v]) for k, v in
+                self.store.centroids(self.generation, self.project).items()}
+
+    def near_duplicates(self, min_cosine, k, *, exact: bool | None = None):
+        return _cos_pairs_exact(self.centroids(), min_cosine)
+
+    def renames(self):
+        return self.store.renames(self.project)
+
+
+def source_for(store, generation: int | None = None, project: str = "default"):
+    """The review source of a memory store, whichever its backend."""
+    if getattr(store, "backend", "postgres") == "sqlite":
+        return SQLiteStoreSource(store, generation, project)
+    return PgSource(store, generation, project)
+
+
+def history_for(store, retention_days: int = 90):
+    """Where the review keeps its history: the store's own database (the SQLite store's
+    file, or the Postgres tables of migration 0007)."""
+    if getattr(store, "backend", "postgres") == "sqlite":
+        return SqliteHistory(store.path, retention_days)
+    return PgHistory(store, retention_days)
+
+
 # ---------------------------------------------------------------------------- chain checks
 
 @dataclass
@@ -1378,8 +1423,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.sqlite:
         source = SqliteSource(args.sqlite)
     elif env("DATABASE_URL"):
-        from .store import Store
-        source = PgSource(Store())
+        from .storebase import open_store
+        source = source_for(open_store())
     chain = chain_checks(ChainConfig.from_env()) if args.chain else []
     rep = run_review(cfg, source, chain=chain)
     json.dump(rep, sys.stdout, ensure_ascii=False, indent=1)

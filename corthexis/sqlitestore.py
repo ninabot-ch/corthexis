@@ -45,7 +45,12 @@ from .search import Candidate, Hit, Reranker
 from .storebase import (DimensionMismatch, Generation, ProjectView, SearchConfig, StoreError,
                         _iso, _to_dt, sqlite_path)
 
-__all__ = ["SQLiteStore"]
+__all__ = ["SQLiteStore", "PostgresOnly"]
+
+
+class PostgresOnly(StoreError, AttributeError):
+    """A feature that keeps its tables in Postgres (the recall bench, profile switches).
+    Also an AttributeError: ``hasattr(store, "pool")`` is False on SQLite."""
 
 SCHEMA_VERSION = 1
 
@@ -364,6 +369,12 @@ class SQLiteStore:
             self.migrate()
 
     # ------------------------------------------------------------------ plumbing
+    @property
+    def pool(self):
+        raise PostgresOnly("this feature needs the Postgres store (the recall bench and the "
+                           "profile switches keep their tables there); the SQLite store "
+                           "serves search, recall, indexing and review")
+
     def close(self) -> None:
         with self._lock:
             if not self._closed:
