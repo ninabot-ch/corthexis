@@ -1,4 +1,5 @@
-"""MCP server: ``memory_search``, ``memory_get``, ``memory_links`` (read-only).
+"""MCP server: ``memory_search``, ``memory_get``, ``memory_links`` (read-only) and
+``memory_write`` (see ``write_enabled``: ``CORTHEXIS_MCP_WRITE=0`` removes it).
 
 Two transports, same tools:
 
@@ -24,7 +25,8 @@ import logging
 import sys
 
 from . import service
-from .config import env
+from . import scope as _scope
+from .config import env, env_bool
 
 try:   # mcp 1.x
     from mcp.server.fastmcp import FastMCP as _MCP
@@ -81,6 +83,60 @@ def memory_links(note_name: str) -> dict:
         return service.links(note_name)
     except Exception as e:  # noqa: BLE001
         return {"error": f"memory store unavailable: {e}"}
+
+
+def write_enabled() -> bool:
+    """``memory_write`` is offered when ``CORTHEXIS_MCP_WRITE`` says so (``1`` on, ``0`` off).
+    Unset: on only for a single-user LOCAL memory (a SQLite index, as ``corthexis init``
+    writes, with no project scope or one project). A server install (Postgres) keeps the
+    read-only MCP it had: opening writes to every token holder is a decision, never the side
+    effect of an upgrade."""
+    raw = env("MCP_WRITE")
+    if raw is not None:
+        return env_bool("MCP_WRITE", False)
+    if not (env("DATABASE_URL") or "").startswith("sqlite:"):
+        return False
+    projects = _scope.projects_of(service.scope())
+    return projects is None or len(projects) <= 1
+
+
+def memory_write(name: str, description: str, body: str, type: str = "project",
+                 mode: str = "create", force: bool = False, dry_run: bool = False,
+                 project: str | None = None) -> dict:
+    """Write a note into the memory (a Markdown file; the index follows).
+
+    Rules: (1) memory_search FIRST: if the fact is already known, do not create. (2) ONE FACT
+    PER NOTE, short; a long text is several notes linked with [[name]]. (3) Prefer
+    mode="update" (replace the body of an existing note) or mode="append" (add a dated
+    section) to mode="create". A create that is very close to an existing note is REFUSED and
+    the candidates are returned: read them with memory_get, then update. Never write a secret
+    (key, token, password): it is refused.
+
+    Args:
+        name: kebab-case, e.g. "deploy-runbook" (the file is deploy_runbook.md).
+        description: ONE line (300 characters at most) saying what the note is about; for
+            update/append, empty keeps the current one.
+        body: the Markdown text, without frontmatter. For append: the new section only.
+        type: project | feedback | user | reference (create only).
+        mode: "create" | "update" | "append".
+        force: create despite a close note / a very long body — only if it is really
+            another fact.
+        dry_run: validate and answer without writing.
+        project: leave empty; must match this memory's project when given.
+
+    Returns ``ok``, ``action``, ``path``, ``warnings``, ``duplicates``, ``error``.
+    """
+    from . import write
+    try:
+        return write.write_note(name, description, body, type, mode=mode, project=project,
+                                dry_run=dry_run, force=force)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "action": "refused", "error": f"write failed: {e}",
+                "warnings": [], "duplicates": []}
+
+
+if write_enabled():
+    mcp.tool()(memory_write)
 
 
 # --------------------------------------------------------------------------- HTTP

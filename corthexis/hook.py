@@ -17,13 +17,18 @@ installed (``python3 corthexis/hook.py …``), or as ``corthexis hook …``.
 ``run`` posts the event to the running service (``POST {url}/api/recall/hook``, Bearer
 token) — warm, ~50-150 ms. If the service does not answer and the package is importable
 with ``CORTHEXIS_DATABASE_URL`` set, the recall runs in this process instead (~1 s). It
-never fails a turn: any error = no output, exit 0. Debug: ``CORTHEXIS_RECALL_DEBUG=1``::
+never fails a turn: any error = no output, exit 0.
+Single-user install (SQLite): the first turn recalls in process (cold, seconds) and starts
+``corthexis recall-daemon`` detached; the next turns ask it over a Unix socket (warm, ~0.1-0.3 s).
+``CORTHEXIS_DAEMON=0`` turns that off. Debug: ``CORTHEXIS_RECALL_DEBUG=1``::
 
     echo '{"hook_event_name":"UserPromptSubmit","session_id":"t","prompt":"how do we deploy?"}' \\
       | CORTHEXIS_RECALL_DEBUG=1 python3 corthexis/hook.py run
 
 Configuration: ``CORTHEXIS_URL`` and ``CORTHEXIS_TOKEN`` / ``CORTHEXIS_TOKEN_FILE``, else
-the file written by ``install``: ``~/.config/corthexis/hook.json``.
+the file written by ``install``: ``~/.config/corthexis/hook.json``. Single-user install
+(``corthexis init`` + ``corthexis connect claude-code``): no service and no token; the
+recall runs in this process from ``~/.config/corthexis/config.env``.
 """
 from __future__ import annotations
 
@@ -32,7 +37,9 @@ import io
 import json
 import os
 import shlex
+import socket
 import stat
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -99,23 +106,209 @@ def via_api(raw: bytes, cfg: dict) -> bool:
     return True
 
 
-def run() -> int:
-    raw = sys.stdin.buffer.read()
+CLIENTS = ("claude", "codex", "gemini")
+STATE_TTL_S = 2 * 86400
+
+
+def _state_file(session: str) -> Path:
+    import hashlib
+    return config_dir() / "state" / ("prompt-" + hashlib.sha1(session.encode()).hexdigest()[:16])
+
+
+def remember_prompt(session: str, prompt: str) -> None:
+    """Codex's SubagentStart event carries no prompt: keep the session's last one."""
+    import time
+    d = config_dir() / "state"
     try:
-        json.loads(raw or b"{}")
-    except ValueError:
-        return 0
+        d.mkdir(parents=True, exist_ok=True)
+        for f in d.glob("prompt-*"):
+            if time.time() - f.stat().st_mtime > STATE_TTL_S:
+                f.unlink()
+        _state_file(session).write_text(prompt, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def adapt(payload: dict, client: str) -> tuple[dict, str | None]:
+    """Translate a Codex / Gemini CLI event into the recall's own (UserPromptSubmit) event.
+
+    Returns (payload for the recall, hookEventName to answer with); (payload, None) = as is.
+    Codex ``SubagentStart`` has no prompt (agent_id, agent_type only): the recall is made on
+    the session's last prompt, as a session of its own so the notes already given to the
+    parent are given to the sub-agent too (it starts with no memory)."""
+    event = payload.get("hook_event_name")
+    sid = str(payload.get("session_id") or "")
+    if client == "codex" and event == "UserPromptSubmit" and sid:
+        remember_prompt(sid, str(payload.get("prompt") or ""))
+    if client == "gemini" and event == "BeforeAgent":
+        return {**payload, "hook_event_name": "UserPromptSubmit"}, "BeforeAgent"
+    if client == "codex" and event == "SubagentStart":
+        try:
+            prompt = _state_file(sid).read_text(encoding="utf-8")
+        except OSError:
+            prompt = ""
+        if not prompt.strip():
+            return {}, None
+        return ({"hook_event_name": "UserPromptSubmit", "prompt": prompt,
+                 "session_id": f"{sid}:{payload.get('agent_id') or 'sub'}"}, "SubagentStart")
+    return payload, None
+
+
+# --------------------------------------------------------------------------- local daemon
+def runtime_dir() -> Path:
+    base = os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache")
+    d = Path(base) / "corthexis"
+    if len(str(d / "recall.sock")) > 100:      # sun_path is ~108 bytes: a short, private folder
+        import hashlib
+        import tempfile
+        d = Path(tempfile.gettempdir()) / f"cx-{os.getuid()}-{hashlib.sha1(str(d).encode()).hexdigest()[:8]}"
+    return d
+
+
+def socket_path() -> Path:
+    return runtime_dir() / "recall.sock"
+
+
+def pid_path() -> Path:
+    return runtime_dir() / "recall.pid"
+
+
+def log_path() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return Path(base) / "corthexis" / "daemon.log"
+
+
+def ensure_runtime_dir() -> Path:
+    d = runtime_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    if d.stat().st_uid != os.getuid():
+        raise PermissionError(f"{d} is not yours")
+    os.chmod(d, 0o700)
+    return d
+
+
+def daemon_enabled() -> bool:
+    return os.environ.get("CORTHEXIS_DAEMON", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def ask_daemon(raw: bytes, path=None, timeout: float = 5.0) -> bytes | None:
+    """The daemon's answer to one event (``b""`` = nothing to add); None = no daemon, or it
+    failed before answering (the caller recalls in process)."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.settimeout(min(timeout, 1.0))
+        s.connect(str(path or socket_path()))
+        s.settimeout(timeout)
+        s.sendall(raw)
+        s.shutdown(socket.SHUT_WR)
+        chunks = []
+        while True:
+            b = s.recv(65536)
+            if not b:
+                break
+            chunks.append(b)
+        return b"".join(chunks)
+    except socket.timeout:
+        _debug("daemon timed out")
+        return b""                  # busy: no second, slower try (as for the service)
+    except OSError as e:
+        _debug(f"no daemon: {e!r}")
+        return None
+    finally:
+        s.close()
+
+
+def _daemon_running() -> bool:
+    """A daemon holds the pidfile lock (it may still be loading its model)."""
+    import fcntl
+    try:
+        with open(pid_path(), "a+") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return True
+            fcntl.flock(f, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    return False
+
+
+def spawn_daemon() -> None:
+    """Start the recall daemon detached, for the next turns. Best effort."""
+    try:
+        if _daemon_running():
+            return
+        lp = log_path()
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ)
+        root = str(Path(__file__).resolve().parent.parent)
+        env["PYTHONPATH"] = root + os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else root
+        with open(lp, "ab") as log:
+            subprocess.Popen([sys.executable, "-m", "corthexis.daemon"], stdin=subprocess.DEVNULL,
+                             stdout=log, stderr=log, env=env, start_new_session=True, close_fds=True)
+    except Exception as e:  # noqa: BLE001
+        _debug(f"daemon not started: {e!r}")
+
+
+def _recall(raw: bytes) -> None:
+    """The recall for one event: the service if it answers, else the local daemon, else in
+    this process (which then starts the daemon for the next turns)."""
     if via_api(raw, load_config()):
-        return 0
-    if not os.environ.get("CORTHEXIS_DATABASE_URL"):
-        return 0
+        return
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        # importing config also loads ~/.config/corthexis/config.env (single-user install);
+        # variables already in the environment keep priority
+        from corthexis import config as _config  # noqa: F401
+        if not os.environ.get("CORTHEXIS_DATABASE_URL"):
+            return
+        local = os.environ["CORTHEXIS_DATABASE_URL"].startswith("sqlite")
+        use_daemon = local and daemon_enabled()
+        if use_daemon:
+            out = ask_daemon(raw, timeout=float(os.environ.get("CORTHEXIS_DAEMON_TIMEOUT", "5")))
+            if out is not None:
+                if out.strip() not in (b"", b"{}"):
+                    sys.stdout.write(out.decode("utf-8"))
+                return
         from corthexis.recall import main as recall_main
     except Exception as e:  # noqa: BLE001 — package not installed: no recall, never a broken turn
         _debug(f"in-process recall unavailable: {e!r}")
+        return
+    try:
+        recall_main(io.StringIO(raw.decode("utf-8", "replace")))
+    finally:
+        if use_daemon:
+            spawn_daemon()
+
+
+def run(client: str = "claude") -> int:
+    raw = sys.stdin.buffer.read()
+    try:
+        payload = json.loads(raw or b"{}")
+    except ValueError:
         return 0
-    return recall_main(io.StringIO(raw.decode("utf-8", "replace")))
+    if client == "claude" or not isinstance(payload, dict):
+        _recall(raw)
+        return 0
+    payload, answer_as = adapt(payload, client)
+    if not payload:
+        return 0
+    import contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        _recall(json.dumps(payload).encode("utf-8"))
+    out = buf.getvalue().strip()
+    if not out or out == "{}":
+        return 0
+    if answer_as:
+        try:
+            doc = json.loads(out)
+            doc.get("hookSpecificOutput", {})["hookEventName"] = answer_as
+            out = json.dumps(doc, ensure_ascii=False)
+        except (ValueError, AttributeError):
+            return 0
+    sys.stdout.write(out)
+    return 0
 
 
 # --------------------------------------------------------------------------- install
@@ -127,9 +320,10 @@ def settings_path(scope: str, project_dir: str | None = None) -> Path:
     return root / ".claude" / ("settings.json" if scope == "project" else "settings.local.json")
 
 
-def hook_command(python: str | None = None) -> str:
+def hook_command(python: str | None = None, client: str = "claude") -> str:
     me = Path(__file__).resolve()
-    return f"{shlex.quote(python or sys.executable)} {shlex.quote(str(me))} run"
+    cmd = f"{shlex.quote(python or sys.executable)} {shlex.quote(str(me))} run"
+    return cmd if client == "claude" else f"{cmd} --client {client}"
 
 
 def _strip(hooks: dict) -> dict:
@@ -148,10 +342,13 @@ def _strip(hooks: dict) -> dict:
     return out
 
 
-def with_hooks(settings: dict, command: str, timeout: int = 10) -> dict:
+def with_hooks(settings: dict, command: str, timeout: int | None = 10, events=EVENTS) -> dict:
     hooks = _strip(settings.get("hooks") or {})
-    for event, matcher in EVENTS:
-        group: dict = {"hooks": [{"type": "command", "command": command, "timeout": timeout}]}
+    for event, matcher in events:
+        entry: dict = {"type": "command", "command": command}
+        if timeout is not None:
+            entry["timeout"] = timeout
+        group: dict = {"hooks": [entry]}
         if matcher:
             group = {"matcher": matcher, **group}
         hooks.setdefault(event, []).append(group)
@@ -217,7 +414,9 @@ def _token_from_env_file(path: str) -> str | None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="corthexis hook", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd")
-    sub.add_parser("run", help="the hook itself (Claude Code calls it, event on stdin)")
+    r = sub.add_parser("run", help="the hook itself (the agent calls it, event on stdin)")
+    r.add_argument("--client", choices=CLIENTS, default="claude",
+                   help="which tool calls: its events and its output format")
     for name in ("install", "uninstall", "show"):
         s = sub.add_parser(name)
         s.add_argument("--scope", choices=("user", "project", "local"), default="user",
@@ -235,7 +434,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.cmd in (None, "run"):
         try:
-            return run()
+            return run(getattr(a, "client", "claude"))
         except Exception as e:  # noqa: BLE001
             _debug(f"error: {e!r}")
             return 0

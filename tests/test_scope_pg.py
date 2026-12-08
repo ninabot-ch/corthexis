@@ -5,36 +5,29 @@ lookup and the note listing must keep to the scope, and a search WITHOUT a scope
 exactly the 2.0 results. Also: migration 0011 puts the notes of an existing index in the
 default project. Skipped unless CORTHEXIS_TEST_PG_DSN is set (see test_core_store_pg.py).
 """
-import os
 import uuid
 
 import pytest
 
-psycopg = pytest.importorskip("psycopg")
-pytest.importorskip("pgvector")
-pytest.importorskip("psycopg_pool")
-
 from corthexis import recall as R  # noqa: E402
-from corthexis.store import ChunkRecord, NoteRecord, SearchConfig, Store  # noqa: E402
+from corthexis.contract import ChunkRecord, NoteRecord  # noqa: E402
+from corthexis.storebase import SearchConfig  # noqa: E402
+from store_backends import Backend, backend_params  # noqa: E402
 
 from test_core_store_pg import DIM, _corpus  # noqa: E402
 
-DSN = os.environ.get("CORTHEXIS_TEST_PG_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN, reason="CORTHEXIS_TEST_PG_DSN not set (needs Postgres)")
 
 
-@pytest.fixture()
-def store():
-    name = "cx_scope_" + uuid.uuid4().hex[:10]
-    with psycopg.connect(DSN, autocommit=True) as con:
-        con.execute(f"CREATE DATABASE {name}")
-    s = Store(DSN.rsplit("/", 1)[0] + "/" + name)
+@pytest.fixture(params=backend_params)
+def store(request, tmp_path):
+    """A fresh store of each backend (Postgres skipped without CORTHEXIS_TEST_PG_DSN)."""
+    b = Backend(request.param, tmp_path)
+    s = b.open()
     try:
         yield s
     finally:
         s.close()
-        with psycopg.connect(DSN, autocommit=True) as con:
-            con.execute(f"DROP DATABASE {name} WITH (FORCE)")
+        b.cleanup()
 
 
 def _with_project(rec: NoteRecord, project: str) -> NoteRecord:
@@ -56,6 +49,8 @@ def _load_two_projects(store, n_notes=60, seed=5):
 
 
 def test_migration_0011_puts_existing_notes_in_the_default_project(store):
+    if store.backend != "postgres":
+        pytest.skip("Postgres schema migration")
     with store.pool.connection() as con:   # an index as 3.1 left it: no project column
         con.execute("ALTER TABLE notes DROP COLUMN project")
         con.execute("DELETE FROM schema_migrations WHERE version = 11")
@@ -138,8 +133,7 @@ def test_recaller_on_postgres_stays_in_the_session_project(store):
         assert res.notes and {owner[n] for n in res.notes} == {"radio"}
         assert tv_name not in res.forced
     # the recall log only holds what was injected: nothing of the other project
-    with store.pool.connection() as con:
-        logged = {r["note_name"] for r in con.execute("SELECT note_name FROM recall_log")}
+    logged = {r["note_name"] for r in store.recall_log(limit=2000)}
     assert logged and {owner[n] for n in logged} == {"radio"}
 
 
@@ -186,6 +180,8 @@ def test_shared_project_resolution_order(store):
 
 
 def test_migration_0012_from_an_0011_index(store):
+    if store.backend != "postgres":
+        pytest.skip("Postgres schema migration")
     with store.pool.connection() as con:   # back to the 0011 shape, with data
         con.execute("DELETE FROM schema_migrations WHERE version = 12")
         con.execute("DROP INDEX notes_project_name")
@@ -208,7 +204,7 @@ def test_migration_0012_from_an_0011_index(store):
 def test_memory_review_never_pairs_notes_of_two_projects(store):
     """The CortHeXis review (near duplicates, renames) of one project never names a note
     of another: identical notes in radio and tv are not a "duplicate pair"."""
-    from corthexis.review import PgSource
+    from corthexis.review import source_for
     g = store.create_generation("t@4", 4)
     for proj in ("radio", "tv"):
         for name in ("twin-a", "twin-b"):
@@ -216,7 +212,7 @@ def test_memory_review_never_pairs_notes_of_two_projects(store):
                                          f"/{proj}/{name}.md", None, "indexed", "same", proj),
                               [ChunkRecord(0, "same words", [1.0, 0, 0, 0])], g.id)
     store.activate_generation(g.id)
-    src = PgSource(store, project="radio")
+    src = source_for(store, project="radio")
     assert set(src.indexed()) == {"radio-twin-a", "radio-twin-b"}
     assert set(src.centroids()) == {"radio-twin-a", "radio-twin-b"}
     for exact in (True, False):

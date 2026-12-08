@@ -272,9 +272,9 @@ def main(argv: list[str] | None = None) -> int:
 
     from . import embed
     from .recall import RecallConfig, Recaller
-    from .store import Store
+    from .storebase import open_store
 
-    store = Store(a.dsn)
+    store = open_store(a.dsn)
     e = embed.build(a.profile) if a.profile else embed.get()
     if a.load:
         t = time.monotonic()

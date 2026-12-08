@@ -3,36 +3,28 @@
 keep to the (project, clearance) scope; an upsert never lowers a level; Store.set_level
 does, with a floor; the access log is the audited recall. Skipped unless CORTHEXIS_TEST_PG_DSN
 is set (see test_core_store_pg.py)."""
-import os
 
 import pytest
 
-psycopg = pytest.importorskip("psycopg")
-pytest.importorskip("pgvector")
-pytest.importorskip("psycopg_pool")
 
-import uuid  # noqa: E402
-
-from corthexis.store import NoteRecord, SearchConfig, Store  # noqa: E402
+from corthexis.contract import NoteRecord  # noqa: E402
+from corthexis.storebase import SearchConfig  # noqa: E402
+from store_backends import Backend, backend_params  # noqa: E402
 
 from test_core_store_pg import DIM, _corpus  # noqa: E402
 
-DSN = os.environ.get("CORTHEXIS_TEST_PG_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN, reason="CORTHEXIS_TEST_PG_DSN not set (needs Postgres)")
 
 
-@pytest.fixture()
-def store():
-    name = "cx_levels_" + uuid.uuid4().hex[:10]
-    with psycopg.connect(DSN, autocommit=True) as con:
-        con.execute(f"CREATE DATABASE {name}")
-    s = Store(DSN.rsplit("/", 1)[0] + "/" + name)
+@pytest.fixture(params=backend_params)
+def store(request, tmp_path):
+    """A fresh store of each backend (Postgres skipped without CORTHEXIS_TEST_PG_DSN)."""
+    b = Backend(request.param, tmp_path)
+    s = b.open()
     try:
         yield s
     finally:
         s.close()
-        with psycopg.connect(DSN, autocommit=True) as con:
-            con.execute(f"DROP DATABASE {name} WITH (FORCE)")
+        b.cleanup()
 
 
 def _load(store, seed=5, n_notes=60):
@@ -125,6 +117,8 @@ def test_access_log_and_session_level(store):
 
 
 def test_migration_0013_puts_existing_notes_at_the_default_level(store):
+    if store.backend != "postgres":
+        pytest.skip("Postgres schema migration")
     with store.pool.connection() as con:
         con.execute("ALTER TABLE notes DROP COLUMN level")
         con.execute("DELETE FROM schema_migrations WHERE version = 13")

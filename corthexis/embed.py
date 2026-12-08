@@ -19,6 +19,9 @@ Backends:
   any of them can query an index built by another. The first server gets a short
   timeout so the next one still fits in the caller's budget, and a server that
   just failed is skipped for a while.
+- ``local`` (single-user install, ``corthexis init``): the same in-process fastembed engine
+  as ``legacy``, model ``CORTHEXIS_LOCAL_MODEL`` (default MiniLM, Apache-2.0; e5-large, MIT,
+  gets its query/passage prefixes). No server, no Gemma terms.
 - ``legacy`` (SOKKAN 2.x): fastembed MiniLM in process, or the remote API of
   ``CORTHEXIS_ML_SERVICE_URL`` / ``ML_SERVICE_URL`` (profile ``remote``). Kept so
   a 2.x index can serve searches while the corpus is re-encoded (migration).
@@ -43,7 +46,7 @@ try:  # package import (`corthexis.embed`)
 except ImportError:  # loaded as a top-level module
     import models as _models  # type: ignore[no-redef]
 
-PROFILES = ("leger", "standard", "gpu", "legacy", "remote")
+PROFILES = ("leger", "standard", "gpu", "legacy", "remote", "local")
 LLAMACPP_PROFILES = ("leger", "standard", "gpu")
 # rerank policy per profile: off (never), async (background work only: hook
 # digests, deep search — 4-5 s on CPU), interactive (top 10 in every search)
@@ -79,6 +82,8 @@ def current_profile() -> str:
     `remote` when ML_SERVICE_URL is set, `legacy` when SOKKAN_EMBED_MODEL names another
     fastembed model than the 2.x default (the operator chose it), else leger."""
     p = (_env("MEMORY_PROFILE") or "").lower()
+    if p == "local":        # in-process fastembed, no server: the same engine as `legacy`
+        return "legacy"
     if p in PROFILES:
         return p
     if p:
@@ -276,12 +281,32 @@ _FASTEMBED: dict[tuple[str, str], object] = {}
 _FASTEMBED_LOCK = threading.Lock()
 
 
+# Models fastembed does not ship but that we recommend: registered on first use.
+# multilingual-e5-small: MIT, 384-d, ~470 MB, ONNX export published by its authors.
+CUSTOM_FASTEMBED = {
+    "intfloat/multilingual-e5-small": dict(dim=384, model_file="onnx/model.onnx"),
+}
+
+
+def _register_custom(model: str) -> None:
+    spec = CUSTOM_FASTEMBED.get(model)
+    if not spec:
+        return
+    from fastembed import TextEmbedding
+    from fastembed.common.model_description import ModelSource, PoolingType
+    if any(m.get("model") == model for m in TextEmbedding.list_supported_models()):
+        return
+    TextEmbedding.add_custom_model(model=model, pooling=PoolingType.MEAN, normalization=True,
+                                   sources=ModelSource(hf=model), **spec)
+
+
 def _fastembed_model(model: str, cache: str):
     with _FASTEMBED_LOCK:
         m = _FASTEMBED.get((model, cache))
         if m is None:
             from fastembed import TextEmbedding  # heavy, lazy
 
+            _register_custom(model)
             os.makedirs(cache, exist_ok=True)
             m = _FASTEMBED[(model, cache)] = TextEmbedding(model_name=model, cache_dir=cache)
         return m
@@ -299,6 +324,11 @@ class LegacyEmbedder:
     def __init__(self, ml_url: str | None = None, model: str | None = None):
         self.ml_url = (ml_url or "").rstrip("/") or None
         self.model = model or LEGACY_MODEL
+        # e5 models need task prefixes (MIT, e.g. intfloat/multilingual-e5-large)
+        e5 = not self.ml_url and "e5" in self.model.lower()
+        self.query_prefix, self.doc_prefix = ("query: ", "passage: ") if e5 else ("", "")
+        if e5:
+            self.lexical_weight = 0.1   # as the e5-base bench (see lexical_weight())
         self._local = None
         self._lock = threading.Lock()
 
@@ -325,7 +355,11 @@ class LegacyEmbedder:
         if not texts:
             return []
         if not self.ml_url:
-            return [_norm(list(v)) for v in self._fastembed().embed(texts)]
+            texts = [self.doc_prefix + t for t in texts]
+            # small ONNX batches: the attention memory grows with batch x length^2 —
+            # e5-small on 512-token passages peaks at ~4.1 GB in batches of 64, ~1.3 GB in 8
+            bs = int(os.environ.get("CORTHEXIS_LOCAL_BATCH") or 8)
+            return [_norm(list(v)) for v in self._fastembed().embed(texts, batch_size=bs)]
         import httpx
 
         out: list[list[float]] = []
@@ -342,7 +376,8 @@ class LegacyEmbedder:
 
     def embed_query(self, text: str, timeout: float = 30.0) -> list[float]:
         if not self.ml_url:
-            return self.embed_docs([text])[0]
+            q = self.query_prefix + (text or "")[:MAX_QUERY_CHARS]
+            return _norm(list(next(iter(self._fastembed().embed([q])))))
         import httpx
 
         r = httpx.post(f"{self.ml_url}/api/v1/embed/text", json={"text": text}, timeout=timeout)
@@ -382,7 +417,7 @@ def build(profile: str | None = None):
     profile = profile or current_profile()
     if profile not in PROFILES:
         raise ValueError(f"unknown memory profile {profile!r}")
-    if profile in ("legacy", "remote"):
+    if profile in ("legacy", "remote", "local"):
         return legacy()
     urls = _split(_env("EMBED_URLS") or _env("EMBED_URL")
                   or DEFAULT_URLS.get(profile, DEFAULT_URL))
@@ -399,7 +434,8 @@ def build(profile: str | None = None):
 
 def legacy() -> LegacyEmbedder:
     """The 2.x embedder, whatever the profile — serves the old index during migration."""
-    return LegacyEmbedder(_ml_url(), _env("LEGACY_MODEL", None, "SOKKAN_EMBED_MODEL"))
+    return LegacyEmbedder(_ml_url(), _env("LOCAL_MODEL") or _env(
+        "LEGACY_MODEL", None, "SOKKAN_EMBED_MODEL"))
 
 
 _default = None

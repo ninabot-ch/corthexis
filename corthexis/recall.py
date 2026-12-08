@@ -49,8 +49,17 @@ SUBAGENT_TOOLS = ("Task", "Agent")
 # note for 77 % of the questions, 0.50 (the 2.x value) for 22 % only. e5: NOT measured,
 # estimated from its packed cosines (0.7-0.9) and lexical weight 0.1 — re-tune with
 # corthexis.bench_recall before relying on it.
+# Local models (`corthexis init`, fastembed in process), measured 2026-12-08 with
+# corthexis.bench_recall on SQLite (12 questions x 3 modes, 48 generic prompts):
+#   multilingual-e5-large 0.745 -> 11/12 injected, 8 % of generic prompts recalled
+#   multilingual-e5-small 0.76  ->  8/12, 8 %   (0.74: 10/12 but 33 %)
+#   paraphrase-multilingual-MiniLM 0.35 -> 6/12, 0 %   (0.30: 7/12, 8 %)
+# A small bench: re-tune on your own corpus with `corthexis eval`.
 MODEL_THRESHOLDS = (
     ("embeddinggemma", 0.35),
+    ("multilingual-e5-large", 0.745),
+    ("multilingual-e5-small", 0.76),
+    ("paraphrase-multilingual-minilm", 0.35),
     ("e5", 0.80),
     ("minilm", 0.50),      # SOKKAN 2.x value
     ("ninjob-ml", 0.50),
@@ -451,9 +460,9 @@ def hook_output(payload: dict, recaller: Recaller, *, session_id: str | None = N
 def default_recaller(*, profile: str | None = None) -> Recaller:
     """Store + embedder from the environment (one pooled connection: a hook process)."""
     from . import embed
-    from .store import Store
+    from .storebase import open_store
 
-    store = Store(min_size=1, max_size=2, migrate=False, connect_timeout=2.0)
+    store = open_store(min_size=1, max_size=2, migrate=False, connect_timeout=2.0)
     try:
         prof = profile or embed.current_profile()
     except ValueError:
@@ -489,6 +498,27 @@ class _LexicalOnly:
         return None
 
 
+def respond(payload: dict, get_recaller) -> dict:
+    """The hook output for one event, gates included (the ones of the command hook):
+    ``{}`` = nothing to add. ``get_recaller`` is called only when a search is needed — the
+    command hook builds one per process, the local daemon hands out its warm one."""
+    if not enabled():
+        return {}
+    # 3.2: CORTHEXIS_RECALL_PROJECTS=a,b scopes the recall; an app that requires a scope
+    # (CORTHEXIS_RECALL_REQUIRE_SCOPE=1, set by SOKKAN) gets NO recall without one
+    projects = _scope.from_env(env("RECALL_PROJECTS"))
+    if projects is None and env_bool("RECALL_REQUIRE_SCOPE", False):
+        return {}
+    event = payload.get("hook_event_name")
+    if event == "PreToolUse" and payload.get("tool_name") not in SUBAGENT_TOOLS:
+        return {}
+    if event == "UserPromptSubmit" and _skip_reason(payload.get("prompt") or "", 1):
+        return {}                     # no store connection for a slash command
+    return hook_output(payload, get_recaller(),
+                       session_id=env("RECALL_SESSION_ID") or payload.get("session_id"),
+                       projects=projects)
+
+
 def main(stdin=None, stdout=None) -> int:
     """Command hook: read the hook JSON on stdin, print the hook output. Never fails."""
     stdin = stdin or sys.stdin
@@ -498,38 +528,29 @@ def main(stdin=None, stdout=None) -> int:
         payload = json.load(stdin)
     except Exception:  # noqa: BLE001
         return 0
-    if not enabled():
-        return 0
-    # 3.2: CORTHEXIS_RECALL_PROJECTS=a,b scopes the recall; an app that requires a scope
-    # (CORTHEXIS_RECALL_REQUIRE_SCOPE=1, set by SOKKAN) gets NO recall without one
-    projects = _scope.from_env(env("RECALL_PROJECTS"))
-    if projects is None and env_bool("RECALL_REQUIRE_SCOPE", False):
-        return 0
-    event = payload.get("hook_event_name")
-    if event == "PreToolUse" and payload.get("tool_name") not in SUBAGENT_TOOLS:
-        return 0
-    if event == "UserPromptSubmit" and _skip_reason(payload.get("prompt") or "", 1):
-        return 0                      # no store connection for a slash command
-    recaller = None
-    try:
+    made: list[Recaller] = []
+
+    def get_recaller() -> Recaller:
         import logging
 
         logging.getLogger("httpx").setLevel(logging.WARNING)
-        recaller = default_recaller()
+        r = default_recaller()
+        made.append(r)
         if debug:
-            recaller.log = lambda m: print(f"[recall] {m}", file=sys.stderr)
-        out = hook_output(payload, recaller,
-                          session_id=env("RECALL_SESSION_ID") or payload.get("session_id"),
-                          projects=projects)
+            r.log = lambda m: print(f"[recall] {m}", file=sys.stderr)
+        return r
+
+    try:
+        out = respond(payload, get_recaller)
         if out:
             stdout.write(json.dumps(out, ensure_ascii=False))
     except Exception as e:  # noqa: BLE001 — a hook never breaks the turn
         if debug:
             print(f"[recall] error: {e!r}", file=sys.stderr)
     finally:
-        if recaller is not None:
+        for r in made:
             try:
-                recaller.store.close()
+                r.store.close()
             except Exception:  # noqa: BLE001
                 pass
     return 0

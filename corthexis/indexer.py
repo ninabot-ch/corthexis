@@ -771,7 +771,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
 
     from . import embed
-    from .store import Store
+    from .storebase import open_store
 
     over = {}
     if a.memory_dir:
@@ -781,7 +781,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.no_index_file:
         over["write_index"] = False
     cfg = IndexConfig.from_env(**over)
-    runner = IndexRunner(lambda: Store(), embed.get, cfg)
+    runner = IndexRunner(lambda: open_store(), embed.get, cfg)
     if a.watch:
         runner.loop()
         return 0

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ninabot-ch/corthexis",
+  "title": "CortHeXis",
+  "description": "Memory for AI agents: Markdown notes, hybrid semantic search, self-review. Local-first.",
+  "version": "2.2.0",
+  "repository": {
+    "url": "https://github.com/ninabot-ch/corthexis",
+    "source": "github"
+  },
+  "websiteUrl": "https://corthexis.com",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "corthexis",
+      "version": "2.2.0",
+      "runtimeHint": "uvx",
+      "packageArguments": [
+        {"type": "positional", "value": "mcp"}
+      ],
+      "transport": {"type": "stdio"}
+    }
+  ]
+}

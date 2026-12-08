@@ -95,7 +95,7 @@ def require_write(request: Request) -> str:
 # ----------------------------------------------------------------------------- review
 
 def source():
-    return rv.PgSource(service.get_store())
+    return rv.source_for(service.get_store())
 
 
 _history: dict = {"obj": None}
@@ -103,7 +103,7 @@ _history: dict = {"obj": None}
 
 def history():
     if _history["obj"] is None:
-        _history["obj"] = rv.PgHistory(service.get_store())
+        _history["obj"] = rv.history_for(service.get_store())
     return _history["obj"]
 
 
@@ -152,6 +152,13 @@ def index_findings() -> list:
         remedy="Check the embedding service and the database (corthexis status).", count=1)]
 
 
+def _history_or_none():
+    try:
+        return history()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def run_review(*, chain: bool | None = None, alert: bool = True) -> dict:
     chain = env_bool("REVIEW_CHAIN", True) if chain is None else chain
     with _lock:
@@ -166,7 +173,7 @@ def run_review(*, chain: bool | None = None, alert: bool = True) -> dict:
         except Exception as e:  # noqa: BLE001 — database down: review the files alone
             log.warning("review without the index: %s", e)
             src = None
-        report = rv.run_review(review_config(), src, chain=findings)
+        report = rv.run_review(review_config(), src, chain=findings, history=_history_or_none())
         try:
             history().record(report)
         except Exception as e:  # noqa: BLE001
@@ -461,7 +468,7 @@ def proposals() -> list[dict]:
 
 
 class ProposalIn(BaseModel):
-    kind: str                 # relink | merge | rename | close
+    kind: str                 # relink | merge | rename | close | supersede
     note: str = ""
     target: str = ""
     new_target: str = ""
@@ -469,6 +476,9 @@ class ProposalIn(BaseModel):
     drop: str = ""
     new_name: str = ""
     reason: str = ""
+    older: str = ""
+    newer: str = ""
+    fact: str = ""
 
 
 def propose(body: ProposalIn, user: str) -> dict:
@@ -485,6 +495,8 @@ def propose(body: ProposalIn, user: str) -> dict:
             p = rp.propose_rename(mem, body.note, body.new_name or None)
         elif body.kind == "close":
             p = rp.propose_close(mem, body.note, body.reason)
+        elif body.kind == "supersede":
+            p = rp.propose_supersede(mem, body.older or body.note, body.newer, body.fact)
         else:
             raise rp.RepairError(f"unknown repair {body.kind!r}")
     except rp.RepairError as e:
@@ -797,6 +809,8 @@ def api_bench_add(request: Request, body: QuestionIn):
                             author=user)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    except RuntimeError as e:  # StoreError: the bench needs the Postgres store
+        raise HTTPException(503, f"bench unavailable: {e}") from e
     return J(q.as_dict())
 
 

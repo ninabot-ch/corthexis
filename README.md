@@ -1,5 +1,7 @@
 # CortHeXis
 
+<!-- mcp-name: io.github.ninabot-ch/corthexis -->
+
 **A memory for AI agents that reads itself back.**
 
 Your agents forget between sessions, and they do not fail loudly when they do: they just
@@ -31,7 +33,71 @@ live demo on a fictional corpus: [demo.corthexis.com](https://demo.corthexis.com
 
 ---
 
-## Quick start
+## Quick start (local, no Docker)
+
+One user, one machine: no Docker, no Postgres, no token.
+
+```bash
+pipx install "corthexis[local] @ git+https://github.com/ninabot-ch/corthexis"
+corthexis init ~/notes               # config, SQLite index, local embeddings
+corthexis index                      # index the notes
+corthexis connect claude-code        # MCP server + recall hook, user scope
+```
+
+`corthexis init` writes `~/.config/corthexis/config.env` (`$XDG_CONFIG_HOME`, mode 600):
+the notes folder, `CORTHEXIS_DATABASE_URL=sqlite:///…/index.db` under
+`~/.local/share/corthexis/` (`$XDG_DATA_HOME`), and an embedding profile that runs **in the
+process** ([fastembed](https://github.com/qdrant/fastembed)): no model server, and a model
+under an open licence — `multilingual-e5-small` (MIT, ~470 MB) by default,
+`--model e5-large` (MIT, 2.2 GB, the best recall) or `--model minilm` (Apache-2.0, 220 MB).
+Recall bench on SQLite, 12 questions asked 3 ways, 48 unrelated prompts (2026-12-08): e5-large
+11/12 notes injected with 8 % of unrelated prompts recalling something, e5-small 8/12 and 8 %,
+MiniLM 6/12 and 0 % (`python -m corthexis.bench_recall`; thresholds in `corthexis/recall.py`). No
+licence question at first run (the Gemma terms only concern the server install). Your notes
+are indexed as they are: not renamed, no `MEMORY.md` written. Environment variables win over
+this file; `init` never replaces an existing `config.env` without `--force`.
+
+`corthexis connect` is idempotent, removes only what it wrote, copies a file to `<file>.bak`
+before rewriting it, never writes a token, and `--dry-run` shows the diff. Undo:
+`corthexis disconnect claude-code`. In this mode there is no service, so the recall hook does it itself: the first message of a
+session recalls in the hook process (it loads the model: about 2.3 s with `e5-small` on a 16-core
+host; slower on a laptop) and starts a small background
+daemon, `corthexis recall-daemon`. The next messages ask the daemon over a Unix socket
+(`$XDG_RUNTIME_DIR/corthexis/recall.sock`, folder 0700, socket 0600: only you) and get their
+recall in about 0.08 s, end to end. Nothing to configure: the daemon sees notes you index
+meanwhile, exits by itself after 30 minutes without a message (`CORTHEXIS_DAEMON_IDLE`, in
+seconds), logs to `~/.local/state/corthexis/daemon.log`, and any problem falls back to the
+in-process recall. `corthexis recall-daemon --status|--stop`; `CORTHEXIS_DAEMON=0` turns it
+off. A configured service (`CORTHEXIS_URL` + token) always takes priority.
+
+| Tool | `corthexis connect …` | Level | Recall at every message | Status |
+|---|---|---|---|---|
+| Claude Code | `claude-code` | auto | `UserPromptSubmit`, sub-agents via `PreToolUse` | the reference |
+| OpenAI Codex CLI | `codex` | auto | `UserPromptSubmit`, `SubagentStart` | config and hooks read back by Codex 0.173.0; you approve the hooks in `/hooks`; no end-to-end turn run |
+| Gemini CLI | `gemini` | auto (experimental) | `BeforeAgent` | from the documentation, **not tested** on a real install |
+| Cursor | `cursor` | guided (MCP + rules file) | no per-message hook that can inject | user: `~/.cursor/mcp.json`; project: `.cursor/mcp.json` + `.cursor/rules/corthexis.mdc` (`alwaysApply`); no global rules file is verified, none written |
+| VS Code Copilot | `vscode` | guided (MCP + rules file) | no per-message hook that can inject | user: `code --add-mcp` (nothing written if `code` is absent); project: `.vscode/mcp.json` + a block in `.github/copilot-instructions.md` |
+| Cline | `cline` | guided (MCP + rules file) | no per-message hook that can inject | user: Cline CLI settings (the VS Code extension has its own file: paste `connect print`) + `~/Documents/Cline/Rules/corthexis.md`; project: `.clinerules/corthexis.md` only |
+| Zed | `zed` | guided (print) | no hook | prints the `context_servers` block and the rules text; writes nothing (settings location and `.rules` not verified) |
+| Codex, Copilot, Cline, Goose, Cursor (rules only) | `agents-md` | guided (rules) | no | a delimited block in `./AGENTS.md` (`--scope project`) |
+| Continue, any other MCP client | `print` | guided (print) | no per-message hook that can inject | `connect print` gives the `mcpServers` block to paste |
+
+The rules text tells the agent to call `memory_search` / `memory_get` before a task and
+`memory_write` for durable facts. In a project it is a versioned file: no token, no absolute path
+(the server entry is the bare `corthexis`, which must be on the PATH). A shared file
+(`AGENTS.md`, `copilot-instructions.md`) only gets a `<!-- corthexis:begin -->…<!-- corthexis:end -->`
+block; `disconnect` removes that block and nothing else.
+
+`corthexis connect --list` shows the connectors and their level. Any other MCP client:
+`corthexis connect print`. Search-only means the agent can call `memory_search` and
+`memory_get` but nothing brings the notes to it unasked.
+
+---
+
+## Team / server mode
+
+Shared memory for several people or agents: Docker, Postgres with pgvector, a token, the
+dashboard and the hourly review.
 
 Docker with Compose 2.20 or later, ~2 GB of RAM, 4 cores.
 
@@ -50,7 +116,7 @@ or any folder of markdown notes. Unattended: `CORTHEXIS_ACCEPT_GEMMA_TERMS=1|0 .
 Open http://localhost:8420 and paste the token (`grep CORTHEXIS_TOKEN .env`). The first
 indexing takes a few seconds per note on a CPU; the graph fills as it goes.
 
-## Connect your agent
+### Connect your agent (server mode)
 
 **MCP** (any MCP client; Claude Code shown):
 
@@ -77,6 +143,11 @@ order. Notes already given in a session are not given again.
 
 **Without HTTP**: `pip install .` then `claude mcp add -s user corthexis -- corthexis mcp`
 with `CORTHEXIS_DATABASE_URL` and `CORTHEXIS_EMBED_URLS` in its environment (stdio).
+
+**Without Docker or Postgres**: `CORTHEXIS_DATABASE_URL=sqlite:////home/me/.local/share/corthexis/index.db`
+keeps the index in one SQLite file (standard library + numpy). Same search, same recall,
+same review; meant for one user and a few thousand notes — no HNSW (exact scan, ~1 ms at
+800 notes), one writer at a time, and the recall bench and profile switches need Postgres.
 
 ## Projects and levels
 
@@ -121,7 +192,7 @@ Each check is a failure that happened in production before it was written down:
 | structure | unreadable header, no description, no type, file outside the naming convention, very long notes |
 | graph | `[[links]]` to missing notes (a replacement is suggested from renames), isolated notes |
 | dates | notes without a date, reconstructed dates, a whole folder rewritten at once |
-| drift | dormant projects still open, a description corrected but not the body, near duplicates |
+| drift | dormant projects still open, a description corrected but not the body, near duplicates, **contradictions** between notes (heuristic candidates; an optional local LLM judge via `CORTHEXIS_CONTRADICT_LLM_URL` confirms them; `CORTHEXIS_REVIEW_CONTRADICTIONS=0` to disable; the fix is a proposed « Superseded by » line, never an automatic rewrite) |
 | security | key-shaped strings (kind and line only, never the value), text giving orders to the agent |
 | recall | regressions of the bench |
 
@@ -199,7 +270,7 @@ Everything shown on [corthexis.com](https://corthexis.com) and on the
 |---|---|---|
 | Engine: store, hybrid search, reranker, dates and provenance | ✓ | ✓ (same code) |
 | Recall at every turn and in sub-agents (Claude Code hook) | ✓ `corthexis hook install` | ✓ in every session it starts |
-| MCP `memory_search` / `memory_get` (stdio, HTTP + Bearer) | ✓ | ✓ |
+| MCP `memory_search` / `memory_get` / `memory_write` (stdio, HTTP + Bearer) | ✓ | ✓ |
 | Review: score, findings, history, digest, repairs with approval | ✓ | ✓ CortHeXis tab |
 | Dashboard: graph, recall, health, bench | ✓ `corthexis serve` | ✓ CortHeXis tab |
 | Recall bench, gated profile/model switch | ✓ `corthexis eval` | ✓ + Magnitude memory card |
@@ -249,7 +320,8 @@ and it is all here; the proof that matters is what it does with your notes.
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/ruff check corthexis tests && .venv/bin/pytest -q
-# the store, recall and dashboard tests need a Postgres with pgvector:
+# the store tests always run on SQLite; their Postgres runs (and the dashboard and bench
+# tests) need a Postgres with pgvector:
 docker run -d --name cx-test-pg -p 127.0.0.1:55432:5432 -e POSTGRES_USER=cx \
   -e POSTGRES_PASSWORD=test pgvector/pgvector:pg16
 CORTHEXIS_TEST_PG_DSN=postgresql://cx:test@127.0.0.1:55432/postgres .venv/bin/pytest -q

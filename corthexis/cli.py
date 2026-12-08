@@ -1,10 +1,14 @@
 """``corthexis`` — command line of the memory engine.
 
+    corthexis init [NOTES_DIR]         single-user setup: config, SQLite index, local embeddings
+    corthexis connect TOOL|--list      plug into Claude Code (MCP + recall hook) and other tools
+    corthexis disconnect TOOL
     corthexis serve                    dashboard + MCP over HTTP + indexer + reviewer (one process)
     corthexis mcp                      MCP server over stdio (started by the agent)
     corthexis index [--watch] [--rebuild] [--no-normalize]
     corthexis search "question" [-k 8] [--json]
     corthexis get NOTE
+    corthexis write NAME -d DESC [-f BODY.md] [--mode create|update|append] [--dry-run]
     corthexis status [--json]
     corthexis review [--chain]         exit 1 on a critical finding (JSON report on stdout)
     corthexis eval run|harvest|add|list|report|compare …
@@ -12,6 +16,7 @@
     corthexis migrate status|run|approve …   from a SQLite index (CortHeXis 1.x, SOKKAN 2.x)
     corthexis models setup|status|terms …    licence decision and model download
     corthexis profile                  recommended memory profile for this machine
+    corthexis recall-daemon            warm local recall over a Unix socket (started by the hook)
     corthexis hook install|uninstall|show|run   recall hook for Claude Code
     corthexis notify-test              send a test message to the configured channels
 
@@ -88,8 +93,12 @@ def _status(argv: list[str]) -> int:
         print(f"               building generation {b['id']} ({b['embed_identity']})")
     if st.get("serving") and gen and st["serving"] != gen["embed_identity"]:
         print(f"queries        {st['serving']} — keyword-only until the index matches")
+    import os
+    local = (os.environ.get("CORTHEXIS_MEMORY_PROFILE") or "").lower() == "local"
     if "error" in e:
         print(f"embedding      {e['error']}")
+    elif local:   # fastembed in this process: no server to probe, no Gemma terms involved
+        print(f"embedding      {e.get('label') or e.get('model')} · in process (local)")
     else:
         print(f"embedding      {e.get('label') or e.get('model')} · profile {e.get('profile')}")
         for h in (e.get("health") or {}).get("embed") or []:
@@ -98,8 +107,9 @@ def _status(argv: list[str]) -> int:
         if rr:
             print(f"reranker       {'up  ' if rr['ok'] else 'DOWN'} {rr['url']}")
     dec = lic.get("decision") or "undecided"
-    print(f"gemma terms    {dec}" + ("" if lic.get("current") or not lic.get("decision")
-                                     else " (for an older version of the terms)"))
+    if not local:
+        print(f"gemma terms    {dec}" + ("" if lic.get("current") or not lic.get("decision")
+                                         else " (for an older version of the terms)"))
     return 0 if store.get("ok") else 1
 
 
@@ -172,6 +182,18 @@ def main(argv: list[str] | None = None) -> int:
         return m(rest)
     if cmd == "hook":
         from .hook import main as m
+        return m(rest)
+    if cmd == "recall-daemon":
+        from .daemon import main as m
+        return m(rest)
+    if cmd == "init":
+        from .init import main as m
+        return m(rest)
+    if cmd in ("connect", "disconnect"):
+        from .connect import main as m
+        return m(rest, disconnect=cmd == "disconnect")
+    if cmd == "write":
+        from .write import main as m
         return m(rest)
     if cmd == "notify-test":
         return _notify_test(rest)

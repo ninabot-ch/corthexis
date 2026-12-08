@@ -337,7 +337,9 @@ def test_set_frontmatter_field_variants():
     assert repair.set_frontmatter_field("body only\n", "name", "x").startswith("---\nname: x\n---")
 
 
-# ------------------------------------------------------------------------- Postgres
+# ------------------------------------------------------------------------- Postgres / SQLite
+
+from store_backends import Backend, backend_params  # noqa: E402
 
 DSN = os.environ.get("CORTHEXIS_TEST_PG_DSN", "")
 pg = pytest.mark.skipif(not DSN, reason="CORTHEXIS_TEST_PG_DSN not set (needs Postgres)")
@@ -359,15 +361,28 @@ def pg_store():
             con.execute(f"DROP DATABASE {name} WITH (FORCE)")
 
 
-@pg
-def test_pg_false_positive_rate_and_knn(pg_store, tmp_path):
-    from corthexis.review import PgSource
+@pytest.fixture(params=backend_params)
+def any_store(request, tmp_path):
+    """A fresh store of each backend (Postgres skipped without CORTHEXIS_TEST_PG_DSN)."""
+    b = Backend(request.param, tmp_path / "db")
+    b.tmp.mkdir()
+    s = b.open()
+    try:
+        yield s
+    finally:
+        s.close()
+        b.cleanup()
+
+
+def test_store_false_positive_rate_and_knn(any_store, tmp_path):
+    from corthexis.review import source_for
+    pg_store = any_store
     mem, repo = rf.build(tmp_path)
     rf.index(pg_store, mem)
-    src = PgSource(pg_store)
+    src = source_for(pg_store)
     rep = run_review(cfg_for(mem, repo), src, now=rf.NOW)
     fp_rate, fps, missed = rf.false_positive_rate(rep)
-    print(f"\nfixture corpus (Postgres): FP {fp_rate:.1%} {sorted(fps)}, missed {sorted(missed)}")
+    print(f"\nfixture corpus ({pg_store.backend}): FP {fp_rate:.1%} {sorted(fps)}, missed {sorted(missed)}")
     assert fp_rate < TARGET_FP and not missed
     # the k-NN pairs are the exact ones
     exact = MemorySource(InMemoryStore())
@@ -395,10 +410,9 @@ def test_pg_knn_uses_the_hnsw_index(pg_store, tmp_path):
     assert PgSource(pg_store).renames() == {}
 
 
-@pg
-def test_pg_history(pg_store):
-    from corthexis.review import PgHistory
-    h = PgHistory(pg_store)
+def test_store_history(any_store):
+    from corthexis.review import history_for
+    h = history_for(any_store)
     a = {"id": "orphans", "severity": "info", "count": 2, "notes": ["x", "y"], "title": "t",
          "detail": "d"}
     h.record(_rep("2026-10-01T08:00:00+00:00", [a]))
@@ -412,9 +426,9 @@ def test_pg_history(pg_store):
     assert h.get("k") == "w" and h.get("nope") is None
 
 
-@pg
-def test_pg_renames_feed_link_suggestions(pg_store, tmp_path):
-    from corthexis.review import PgSource
+def test_store_renames_feed_link_suggestions(any_store, tmp_path):
+    from corthexis.review import source_for as PgSource
+    pg_store = any_store
     mem, repo = rf.build(tmp_path)
     rf.index(pg_store, mem)
     # the note is renamed by hand (file + name), the old name stays cited

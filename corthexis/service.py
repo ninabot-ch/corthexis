@@ -67,9 +67,9 @@ def get_store():
     if _store is None:
         with _lock:
             if _store is None:
-                from .store import SearchConfig, Store
-                _store = Store(config=SearchConfig.from_env(),
-                               max_size=int(env("DB_POOL", "4") or 4))
+                from .storebase import SearchConfig, open_store
+                _store = open_store(config=SearchConfig.from_env(),
+                                    max_size=int(env("DB_POOL", "4") or 4))
     return _store
 
 
@@ -170,7 +170,7 @@ def search(query: str, top_k: int = 8, *, deep: bool = False,
     ``{"error": …}``, a missing model degrades to keywords with ``degraded`` set.
     ``projects`` = the caller's scope (see ``scope``); an empty scope finds nothing."""
     from .search import tokens
-    from .store import DimensionMismatch, StoreError
+    from .storebase import DimensionMismatch, StoreError
 
     query = (query or "").strip()
     if not query:

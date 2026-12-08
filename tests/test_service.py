@@ -136,7 +136,9 @@ def test_mcp_tools_are_declared():
 
     from corthexis import server
     tools = asyncio.run(server.mcp.list_tools())
-    assert {t.name for t in tools} == {"memory_search", "memory_get", "memory_links"}
+    names = {t.name for t in tools}
+    assert {"memory_search", "memory_get", "memory_links"} <= names
+    assert names - {"memory_write"} == {"memory_search", "memory_get", "memory_links"}
 
 
 # --------------------------------------------------------------------------- with Postgres
