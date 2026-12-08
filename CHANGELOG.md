@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.2.0 — unreleased (local-first)
+
+One user, one machine, no Docker: `corthexis init`, `corthexis index`, `corthexis connect
+<tool>`. The server install (Docker + Postgres) is unchanged and stays the team mode.
 
 - **Warm local recall: `corthexis recall-daemon`.** In the single-user install the recall hook
   reloaded Python and the ONNX model at every message (about 2.3 s on 16 cores with e5-small).

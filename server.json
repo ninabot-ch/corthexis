@@ -3,7 +3,7 @@
   "name": "io.github.ninabot-ch/corthexis",
   "title": "CortHeXis",
   "description": "Memory for AI agents: Markdown notes, hybrid semantic search, self-review. Local-first.",
-  "version": "2.1.3",
+  "version": "2.2.0",
   "repository": {
     "url": "https://github.com/ninabot-ch/corthexis",
     "source": "github"
@@ -13,7 +13,7 @@
     {
       "registryType": "pypi",
       "identifier": "corthexis",
-      "version": "2.1.3",
+      "version": "2.2.0",
       "runtimeHint": "uvx",
       "packageArguments": [
         {"type": "positional", "value": "mcp"}
