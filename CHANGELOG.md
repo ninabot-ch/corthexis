@@ -23,14 +23,17 @@ search; full index 10 min on 16 cores, peak 1.5 GB, a 56 MB SQLite file.
   `CORTHEXIS_REVIEW_CONTRADICT_MAX` (20) bounds the NEW judge calls per review and verdicts
   are cached by note content: successive reviews walk down every candidate (the heuristic
   order is weak: a planted contradiction ranked ~1 800th of 3 640 on the real memory).
-  Judge answers up to `CORTHEXIS_CONTRADICT_LLM_MAX_TOKENS` (4000: a reasoning model spent
+  Judge answers up to `CORTHEXIS_CONTRADICT_LLM_MAX_TOKENS` (8000: a reasoning model spent
   all of 500 thinking); an empty answer is a reported failure, never "unsure". Checked with
   a local 27B reasoning model: the planted contradiction (« runs on host A again since
   01.12 » vs « runs on host B since 16.11 ») judged `contradiction` with both facts, two
   look-alike pairs `compatible`, 13-19 s per pair. With a judge, the candidates are ordered
   by the cosine of their two disputed sentences (`CORTHEXIS_REVIEW_CONTRADICT_RERANK`, on):
   the planted pair moved from rank 1 818 to 137 of 3 549; costs one encoding of the
-  candidate sentences per review (~2 min on CPU for that memory).
+  candidate sentences per review (~2 min on CPU for that memory). First judged pass on that
+  memory (25 pairs, 12 min): one real stale contradiction confirmed (a deploy timer
+  « disabled, deploy by script » in one note, « deploys every push within 10 min » in
+  another); 9 answers were cut at 4000 tokens, hence 8000 by default.
 
 - **Warm local recall: `corthexis recall-daemon`.** In the single-user install the recall hook
   reloaded Python and the ONNX model at every message (about 2.3 s on 16 cores with e5-small).

@@ -410,7 +410,7 @@ class LLMJudge:
     max_chars: int = 3000
     # a reasoning model spends its tokens thinking first: 500 left the answer empty
     # (measured with a 27B reasoning model: 500 of 500 tokens were reasoning)
-    max_tokens: int = 4000
+    max_tokens: int = 8000
 
     @classmethod
     def from_env(cls) -> "LLMJudge | None":
@@ -423,7 +423,7 @@ class LLMJudge:
             timeout = 30.0
         return cls(url, env("CONTRADICT_LLM_MODEL", "") or "", env("CONTRADICT_LLM_KEY", "") or "",
                    timeout, env_int("CONTRADICT_LLM_CHARS", 3000),
-                   env_int("CONTRADICT_LLM_MAX_TOKENS", 4000))
+                   env_int("CONTRADICT_LLM_MAX_TOKENS", 8000))
 
     @property
     def endpoint(self) -> str:
