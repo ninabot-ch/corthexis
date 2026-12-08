@@ -1,5 +1,8 @@
 """``corthexis`` — command line of the memory engine.
 
+    corthexis init [NOTES_DIR]         single-user setup: config, SQLite index, local embeddings
+    corthexis connect TOOL|--list      plug into Claude Code (MCP + recall hook) and other tools
+    corthexis disconnect TOOL
     corthexis serve                    dashboard + MCP over HTTP + indexer + reviewer (one process)
     corthexis mcp                      MCP server over stdio (started by the agent)
     corthexis index [--watch] [--rebuild] [--no-normalize]
@@ -173,6 +176,12 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "hook":
         from .hook import main as m
         return m(rest)
+    if cmd == "init":
+        from .init import main as m
+        return m(rest)
+    if cmd in ("connect", "disconnect"):
+        from .connect import main as m
+        return m(rest, disconnect=cmd == "disconnect")
     if cmd == "notify-test":
         return _notify_test(rest)
     print(f"unknown command {cmd!r}\n{USAGE}", file=sys.stderr)
