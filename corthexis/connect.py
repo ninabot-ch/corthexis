@@ -334,7 +334,11 @@ def _toml_load(path: Path) -> tuple[dict, str | None]:
 
 
 def _codex_cli(ctx: Ctx) -> str | None:
-    return shutil.which("codex") if ctx.use_cli and ctx.scope == "user" else None
+    # `codex mcp add` refuses a CODEX_HOME that does not exist yet (first install): the file
+    # is then written directly, as codex itself would write it
+    if not (ctx.use_cli and ctx.scope == "user" and _codex_home(ctx).is_dir()):
+        return None
+    return shutil.which("codex")
 
 
 def _codex_foreign(current, ctx: Ctx) -> bool:

@@ -92,8 +92,12 @@ def _status(argv: list[str]) -> int:
         print(f"               building generation {b['id']} ({b['embed_identity']})")
     if st.get("serving") and gen and st["serving"] != gen["embed_identity"]:
         print(f"queries        {st['serving']} — keyword-only until the index matches")
+    import os
+    local = (os.environ.get("CORTHEXIS_MEMORY_PROFILE") or "").lower() == "local"
     if "error" in e:
         print(f"embedding      {e['error']}")
+    elif local:   # fastembed in this process: no server to probe, no Gemma terms involved
+        print(f"embedding      {e.get('label') or e.get('model')} · in process (local)")
     else:
         print(f"embedding      {e.get('label') or e.get('model')} · profile {e.get('profile')}")
         for h in (e.get("health") or {}).get("embed") or []:
@@ -102,8 +106,9 @@ def _status(argv: list[str]) -> int:
         if rr:
             print(f"reranker       {'up  ' if rr['ok'] else 'DOWN'} {rr['url']}")
     dec = lic.get("decision") or "undecided"
-    print(f"gemma terms    {dec}" + ("" if lic.get("current") or not lic.get("decision")
-                                     else " (for an older version of the terms)"))
+    if not local:
+        print(f"gemma terms    {dec}" + ("" if lic.get("current") or not lic.get("decision")
+                                         else " (for an older version of the terms)"))
     return 0 if store.get("ok") else 1
 
 
