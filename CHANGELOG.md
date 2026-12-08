@@ -17,6 +17,15 @@
   CLI events and, with no service configured, recalls in process from `config.env`.
 - README: "Quick start (local, no Docker)" first; the Docker/Postgres install is "Team /
   server mode".
+- **`memory_write` (MCP) and `corthexis write`: a write path that prevents what the review
+  finds afterwards.** Create / update / append a note file (frontmatter with a `>-`
+  description, kebab-case name, atomic write, path kept inside the notes folder). A `create`
+  very close to an existing note (the review's duplicate threshold) is refused with the
+  candidates; a body above the review's giant-note size warns, above 2x is refused; an obvious
+  secret is refused; a write outside the caller's project scope is refused. The tool is
+  offered by default only for a local single-user memory (SQLite index, no scope or one
+  project); a server (Postgres) install stays read-only over MCP unless
+  `CORTHEXIS_MCP_WRITE=1`. `CORTHEXIS_MCP_WRITE=1|0` always decides.
 
 ## 2.1.3 — 2026-11-18
 

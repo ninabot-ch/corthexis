@@ -8,6 +8,7 @@
     corthexis index [--watch] [--rebuild] [--no-normalize]
     corthexis search "question" [-k 8] [--json]
     corthexis get NOTE
+    corthexis write NAME -d DESC [-f BODY.md] [--mode create|update|append] [--dry-run]
     corthexis status [--json]
     corthexis review [--chain]         exit 1 on a critical finding (JSON report on stdout)
     corthexis eval run|harvest|add|list|report|compare …
@@ -182,6 +183,9 @@ def main(argv: list[str] | None = None) -> int:
     if cmd in ("connect", "disconnect"):
         from .connect import main as m
         return m(rest, disconnect=cmd == "disconnect")
+    if cmd == "write":
+        from .write import main as m
+        return m(rest)
     if cmd == "notify-test":
         return _notify_test(rest)
     print(f"unknown command {cmd!r}\n{USAGE}", file=sys.stderr)
