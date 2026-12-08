@@ -78,6 +78,11 @@ order. Notes already given in a session are not given again.
 **Without HTTP**: `pip install .` then `claude mcp add -s user corthexis -- corthexis mcp`
 with `CORTHEXIS_DATABASE_URL` and `CORTHEXIS_EMBED_URLS` in its environment (stdio).
 
+**Without Docker or Postgres**: `CORTHEXIS_DATABASE_URL=sqlite:////home/me/.local/share/corthexis/index.db`
+keeps the index in one SQLite file (standard library + numpy). Same search, same recall,
+same review; meant for one user and a few thousand notes — no HNSW (exact scan, ~1 ms at
+800 notes), one writer at a time, and the recall bench and profile switches need Postgres.
+
 ## Projects and levels
 
 A memory is one project and every note is at the default level until you say otherwise;
@@ -249,7 +254,8 @@ and it is all here; the proof that matters is what it does with your notes.
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/ruff check corthexis tests && .venv/bin/pytest -q
-# the store, recall and dashboard tests need a Postgres with pgvector:
+# the store tests always run on SQLite; their Postgres runs (and the dashboard and bench
+# tests) need a Postgres with pgvector:
 docker run -d --name cx-test-pg -p 127.0.0.1:55432:5432 -e POSTGRES_USER=cx \
   -e POSTGRES_PASSWORD=test pgvector/pgvector:pg16
 CORTHEXIS_TEST_PG_DSN=postgresql://cx:test@127.0.0.1:55432/postgres .venv/bin/pytest -q
