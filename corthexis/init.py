@@ -23,6 +23,7 @@ from . import config
 # Model name → (fastembed model, licence). Both are multilingual.
 MODELS = {
     "minilm": ("sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2", "Apache-2.0"),
+    "e5-small": ("intfloat/multilingual-e5-small", "MIT"),
     "e5-large": ("intfloat/multilingual-e5-large", "MIT"),
 }
 DEFAULT_MODEL = "minilm"

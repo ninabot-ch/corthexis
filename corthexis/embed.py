@@ -281,12 +281,32 @@ _FASTEMBED: dict[tuple[str, str], object] = {}
 _FASTEMBED_LOCK = threading.Lock()
 
 
+# Models fastembed does not ship but that we recommend: registered on first use.
+# multilingual-e5-small: MIT, 384-d, ~470 MB, ONNX export published by its authors.
+CUSTOM_FASTEMBED = {
+    "intfloat/multilingual-e5-small": dict(dim=384, model_file="onnx/model.onnx"),
+}
+
+
+def _register_custom(model: str) -> None:
+    spec = CUSTOM_FASTEMBED.get(model)
+    if not spec:
+        return
+    from fastembed import TextEmbedding
+    from fastembed.common.model_description import ModelSource, PoolingType
+    if any(m.get("model") == model for m in TextEmbedding.list_supported_models()):
+        return
+    TextEmbedding.add_custom_model(model=model, pooling=PoolingType.MEAN, normalization=True,
+                                   sources=ModelSource(hf=model), **spec)
+
+
 def _fastembed_model(model: str, cache: str):
     with _FASTEMBED_LOCK:
         m = _FASTEMBED.get((model, cache))
         if m is None:
             from fastembed import TextEmbedding  # heavy, lazy
 
+            _register_custom(model)
             os.makedirs(cache, exist_ok=True)
             m = _FASTEMBED[(model, cache)] = TextEmbedding(model_name=model, cache_dir=cache)
         return m
