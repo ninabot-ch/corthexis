@@ -27,7 +27,10 @@ search; full index 10 min on 16 cores, peak 1.5 GB, a 56 MB SQLite file.
   all of 500 thinking); an empty answer is a reported failure, never "unsure". Checked with
   a local 27B reasoning model: the planted contradiction (« runs on host A again since
   01.12 » vs « runs on host B since 16.11 ») judged `contradiction` with both facts, two
-  look-alike pairs `compatible`, 13-19 s per pair.
+  look-alike pairs `compatible`, 13-19 s per pair. With a judge, the candidates are ordered
+  by the cosine of their two disputed sentences (`CORTHEXIS_REVIEW_CONTRADICT_RERANK`, on):
+  the planted pair moved from rank 1 818 to 137 of 3 549; costs one encoding of the
+  candidate sentences per review (~2 min on CPU for that memory).
 
 - **Warm local recall: `corthexis recall-daemon`.** In the single-user install the recall hook
   reloaded Python and the ONNX model at every message (about 2.3 s on 16 cores with e5-small).

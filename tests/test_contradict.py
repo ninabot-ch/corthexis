@@ -444,3 +444,13 @@ def test_an_empty_answer_is_a_failure_not_unsure(monkeypatch):
     import pytest
     with pytest.raises(C.JudgeError, match="empty answer"):
         j.judge(c, n, C.prepare("n-b", "d", "body", None))
+
+
+def test_rerank_puts_the_closest_disputed_sentences_first():
+    from corthexis import contradict as C
+    cands = [C.Candidate("a", "b", 0.9, 0.9, ["value"], "the sky", "pasta recipe"),
+             C.Candidate("c", "d", 0.9, 0.5, ["marker"], "db on port 1", "db on port 2")]
+    vec = {"the sky": [1, 0, 0], "pasta recipe": [0, 1, 0],
+           "db on port 1": [0, 0, 1], "db on port 2": [0, 0.1, 1]}
+    out = C.rerank_by_sentences(cands, lambda texts: [vec[t] for t in texts])
+    assert [c.a for c in out] == ["c", "a"]

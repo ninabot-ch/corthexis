@@ -181,6 +181,7 @@ class ReviewConfig:
     contradict_k: int = 8               # neighbours examined per note
     contradict_max: int = 20            # NEW judge calls per review (cached verdicts are free)
     contradict_pool: int = 5000         # candidate pairs considered, best heuristic score first
+    contradict_rerank: bool = True      # with a judge: order by the disputed sentences' cosine
     contradict_min_score: float = 0.5   # a candidate below this is not a candidate
     contradict_strong: float = 0.7      # without a judge, only candidates from here are reported
     contradict_judge: object | None = None   # a contradict.LLMJudge; from_env reads the URL
@@ -212,6 +213,7 @@ class ReviewConfig:
             contradict_k=env_int("REVIEW_CONTRADICT_K", 8),
             contradict_max=env_int("REVIEW_CONTRADICT_MAX", 20),
             contradict_pool=env_int("REVIEW_CONTRADICT_POOL", 5000),
+            contradict_rerank=env_bool("REVIEW_CONTRADICT_RERANK", True),
             contradict_min_score=f("REVIEW_CONTRADICT_MIN_SCORE", 0.5),
             contradict_strong=f("REVIEW_CONTRADICT_STRONG", 0.7),
             contradict_judge=_contradict.LLMJudge.from_env(),
@@ -1211,6 +1213,12 @@ def _contradiction_finding(cfg: ReviewConfig, source, by_name: dict[str, CorpusN
         return None
     if not cands:
         return None
+    if cfg.contradict_rerank:
+        try:
+            from . import embed as _embed
+            cands = _contradict.rerank_by_sentences(cands, _embed.get().embed_docs)
+        except Exception as exc:  # noqa: BLE001 — the heuristic order still works
+            skipped.append(f"contradiction rerank ({str(exc)[:80]})")
     items, sk = _contradict.contradiction_items(cands, texts, judge, history,
                                                 budget=cfg.contradict_max)
     skipped.extend(sk)

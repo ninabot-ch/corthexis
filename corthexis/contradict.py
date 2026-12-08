@@ -265,6 +265,35 @@ def find_candidates(notes: dict[str, NoteText], centroids: dict[str, list[float]
     return out[:limit]
 
 
+def rerank_by_sentences(cands: list[Candidate], embed_docs, weight: float = 0.1
+                        ) -> list[Candidate]:
+    """Order the candidates by the cosine of their two disputed sentences (+ a little of the
+    heuristic score). Two statements of incompatible facts about one subject are close
+    sentences; the heuristic alone is not. Measured on a real 867-note memory (3 549
+    candidates, multilingual-e5-small): a planted contradiction moved from rank 1 818 to 137,
+    and the top pairs were real stale facts (« X no longer exists » vs « everything is in X »).
+    ``embed_docs``: the index's embedder (sentences are deduplicated before encoding)."""
+    if len(cands) < 2:
+        return cands
+    uniq: dict[str, int] = {}
+    for c in cands:
+        for t in (c.sent_a, c.sent_b):
+            uniq.setdefault(t, len(uniq))
+    texts = list(uniq)
+    vecs = []
+    for i in range(0, len(texts), 256):
+        vecs.extend(embed_docs(texts[i:i + 256]))
+    norm = []
+    for v in vecs:
+        n = math.sqrt(sum(x * x for x in v)) or 1.0
+        norm.append([x / n for x in v])
+
+    def key(c: Candidate) -> float:
+        a, b = norm[uniq[c.sent_a]], norm[uniq[c.sent_b]]
+        return sum(x * y for x, y in zip(a, b)) + weight * c.score
+    return sorted(cands, key=key, reverse=True)
+
+
 def same_series(a: str, b: str, prefix: int = 3) -> bool:
     """Two notes of one series (``project-journal-04-…`` / ``project-journal-05-…``, a hub
     and its ``hub-relay-…`` sub-note): successive states of one piece of work, not two
