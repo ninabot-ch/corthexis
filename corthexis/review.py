@@ -179,7 +179,8 @@ class ReviewConfig:
     contradictions: bool = True
     contradict_low: float = 0.72        # candidates: cosine from here up to dup_cosine
     contradict_k: int = 8               # neighbours examined per note
-    contradict_max: int = 20            # candidate pairs kept (and judged) per review
+    contradict_max: int = 20            # NEW judge calls per review (cached verdicts are free)
+    contradict_pool: int = 5000         # candidate pairs considered, best heuristic score first
     contradict_min_score: float = 0.5   # a candidate below this is not a candidate
     contradict_strong: float = 0.7      # without a judge, only candidates from here are reported
     contradict_judge: object | None = None   # a contradict.LLMJudge; from_env reads the URL
@@ -210,6 +211,7 @@ class ReviewConfig:
             contradict_low=f("REVIEW_CONTRADICT_LOW", cal.contradict_low),
             contradict_k=env_int("REVIEW_CONTRADICT_K", 8),
             contradict_max=env_int("REVIEW_CONTRADICT_MAX", 20),
+            contradict_pool=env_int("REVIEW_CONTRADICT_POOL", 5000),
             contradict_min_score=f("REVIEW_CONTRADICT_MIN_SCORE", 0.5),
             contradict_strong=f("REVIEW_CONTRADICT_STRONG", 0.7),
             contradict_judge=_contradict.LLMJudge.from_env(),
@@ -1190,10 +1192,13 @@ def _contradiction_finding(cfg: ReviewConfig, source, by_name: dict[str, CorpusN
         if when is None:
             when = datetime.datetime.fromtimestamp(n.mtime, datetime.timezone.utc)
         texts[name] = _contradict.prepare(name, n.description, n.body, when)
+    judge = cfg.contradict_judge
+    # with a judge, every candidate is in the pool and contradict_max bounds the NEW judge
+    # calls per pass (cached verdicts are free); without one, the strongest are counted
     cands = _contradict.find_candidates(
         texts, cents, low=cfg.contradict_low, high=cfg.dup_cosine, k=cfg.contradict_k,
-        min_score=cfg.contradict_min_score, limit=cfg.contradict_max)
-    judge = cfg.contradict_judge
+        min_score=cfg.contradict_min_score,
+        limit=cfg.contradict_pool if judge is not None else cfg.contradict_max)
     if judge is None:
         # Without a judge the candidates are not reported: on a real 867-note memory the
         # strongest heuristic pairs were all look-alikes (numbers and "no longer" in notes
@@ -1206,7 +1211,8 @@ def _contradiction_finding(cfg: ReviewConfig, source, by_name: dict[str, CorpusN
         return None
     if not cands:
         return None
-    items, sk = _contradict.contradiction_items(cands, texts, judge, history)
+    items, sk = _contradict.contradiction_items(cands, texts, judge, history,
+                                                budget=cfg.contradict_max)
     skipped.extend(sk)
     if not items:
         return None

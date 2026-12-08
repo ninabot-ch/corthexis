@@ -385,3 +385,62 @@ def test_supersede_repair_is_a_proposal_until_approved(mem):
         repair.propose_supersede(mem, "staging-db-port", "staging-db-pooler")
     with pytest.raises(repair.RepairError):
         repair.propose_supersede(mem, "staging-db-port", "staging-db-port")
+
+
+def test_judge_budget_walks_down_the_candidates_across_reviews():
+    from corthexis import contradict as C
+    C.VerdictCache._memory.clear()
+    notes = {n: C.prepare(n, "d", f"{n} body, port {i}", None)
+             for i, n in enumerate(("n-a", "n-b", "n-c", "n-d"))}
+    cands = [C.Candidate("n-a", "n-b", 0.9, 0.9, ["value"], "x", "y"),
+             C.Candidate("n-a", "n-c", 0.9, 0.8, ["value"], "x", "y"),
+             C.Candidate("n-c", "n-d", 0.9, 0.7, ["value"], "x", "y")]
+
+    class Judge:
+        calls: list = []
+
+        def identity(self):
+            return "stub"
+
+        def judge(self, c, na, nb):
+            self.calls.append((c.a, c.b))
+            return C.Verdict("contradiction" if c.b == "n-d" else "compatible", "fa", "fb")
+
+    class Hist(dict):
+        def set(self, k, v):
+            self[k] = v
+
+    j, h = Judge(), Hist()
+    items, sk = C.contradiction_items(cands, notes, j, h, budget=2)
+    assert j.calls == [("n-a", "n-b"), ("n-a", "n-c")] and items == []
+    assert any("1 candidate pair(s) left" in s for s in sk)
+    items, sk = C.contradiction_items(cands, notes, j, h, budget=2)        # next review
+    assert j.calls[2:] == [("n-c", "n-d")] and [i["other"] for i in items] == ["n-d"]
+    items, _ = C.contradiction_items(cands, notes, j, h, budget=2)         # all cached
+    assert len(j.calls) == 3 and [i["other"] for i in items] == ["n-d"]
+
+
+def test_an_empty_answer_is_a_failure_not_unsure(monkeypatch):
+    """A reasoning model cut by max_tokens returns no content: that must not read as 'unsure'."""
+    import io
+    import json as _json
+
+    from corthexis import contradict as C
+    payload = {"choices": [{"message": {"content": ""}, "finish_reason": "length"}]}
+
+    class R(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(C.urllib.request, "urlopen",
+                        lambda req, timeout=0: R(_json.dumps(payload).encode()))
+    j = C.LLMJudge("http://judge.invalid/v1", "m")
+    assert j.max_tokens >= 2000
+    n = C.prepare("n-a", "d", "body", None)
+    c = C.Candidate("n-a", "n-b", 0.9, 0.9, ["value"], "x", "y")
+    import pytest
+    with pytest.raises(C.JudgeError, match="empty answer"):
+        j.judge(c, n, C.prepare("n-b", "d", "body", None))

@@ -379,6 +379,9 @@ class LLMJudge:
     key: str = ""
     timeout: float = 30.0
     max_chars: int = 3000
+    # a reasoning model spends its tokens thinking first: 500 left the answer empty
+    # (measured with a 27B reasoning model: 500 of 500 tokens were reasoning)
+    max_tokens: int = 4000
 
     @classmethod
     def from_env(cls) -> "LLMJudge | None":
@@ -390,7 +393,8 @@ class LLMJudge:
         except ValueError:
             timeout = 30.0
         return cls(url, env("CONTRADICT_LLM_MODEL", "") or "", env("CONTRADICT_LLM_KEY", "") or "",
-                   timeout, env_int("CONTRADICT_LLM_CHARS", 3000))
+                   timeout, env_int("CONTRADICT_LLM_CHARS", 3000),
+                   env_int("CONTRADICT_LLM_MAX_TOKENS", 4000))
 
     @property
     def endpoint(self) -> str:
@@ -403,7 +407,7 @@ class LLMJudge:
         return f"{self.endpoint}|{self.model}|p{PROMPT_VERSION}|{self.max_chars}"
 
     def judge(self, c: Candidate, na: NoteText, nb: NoteText) -> Verdict:
-        body = {"model": self.model, "temperature": 0, "max_tokens": 500,
+        body = {"model": self.model, "temperature": 0, "max_tokens": self.max_tokens,
                 "messages": build_messages(c, na, nb, self.max_chars)}
         headers = {"Content-Type": "application/json"}
         if self.key:
@@ -412,11 +416,17 @@ class LLMJudge:
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:   # noqa: S310
                 data = json.loads(r.read().decode("utf-8", "replace"))
-            content = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            content = choice["message"].get("content") or ""
         except urllib.error.HTTPError as exc:      # answered, but refused: say why
             raise JudgeError(f"HTTP {exc.code}") from exc
         except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise JudgeError(type(exc).__name__) from exc
+        if not content.strip():
+            # never read an empty answer as "unsure": it is a failure the operator must see
+            raise JudgeError("empty answer (finish_reason="
+                             f"{choice.get('finish_reason')}; a reasoning model may need a larger "
+                             "CORTHEXIS_CONTRADICT_LLM_MAX_TOKENS)")
         return parse_verdict(content)
 
 
@@ -474,12 +484,19 @@ def _newer(c: Candidate, na: NoteText, nb: NoteText, v: Verdict | None) -> str:
 
 
 def contradiction_items(cands: list[Candidate], notes: dict[str, NoteText], judge=None,
-                        history=None) -> tuple[list[dict], list[str]]:
-    """Stage b over the candidates. Returns (items, skipped notes of the report)."""
+                        history=None, budget: int | None = None
+                        ) -> tuple[list[dict], list[str]]:
+    """Stage b over the candidates. Returns (items, skipped notes of the report).
+
+    ``budget``: at most that many NEW judge calls per pass. Verdicts are cached by the content
+    of both notes, so successive reviews walk down the candidate list (the heuristic order is
+    weak on a real memory: a planted contradiction ranked ~1 800th of 3 640) and every pair
+    already judged costs nothing; a confirmed contradiction stays reported until a note
+    changes."""
     items: list[dict] = []
     skipped: list[str] = []
     cache = VerdictCache(history)
-    failures, last_error = 0, ""
+    failures, last_error, calls, pending = 0, "", 0, 0
     for c in cands:
         na, nb = notes[c.a], notes[c.b]
         v: Verdict | None = None
@@ -487,6 +504,10 @@ def contradiction_items(cands: list[Candidate], notes: dict[str, NoteText], judg
             key = VerdictCache.key(judge.identity(), na, nb)
             v = cache.get(key)
             if v is None:
+                if budget is not None and calls >= budget:
+                    pending += 1
+                    continue
+                calls += 1
                 try:
                     v = judge.judge(c, na, nb)
                 except JudgeError as exc:
@@ -510,6 +531,9 @@ def contradiction_items(cands: list[Candidate], notes: dict[str, NoteText], judg
                                "Check which one is current, then mark the older note as "
                                "superseded or correct it.")}
         items.append(item)
+    if pending:
+        skipped.append(f"contradictions: {pending} candidate pair(s) left for the next reviews "
+                       f"({calls} judged in this pass)")
     if failures:
         skipped.append(f"contradiction judge failed: {last_error} "
                        f"({failures} pair(s) not judged)")

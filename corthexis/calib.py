@@ -7,8 +7,11 @@ texts between ~0.75 and ~0.99: with the defaults, every note "duplicates" every 
 
 Measured 2026-12-08 on a real 867-note agent memory (9 313 passages), multilingual-e5-small:
   * note centroids, 375 411 pairs: median 0.90, p99 0.948, p99.9 0.971; 13 pairs >= 0.985
-    (EmbeddingGemma on the same corpus: 7 pairs >= 0.86) -> review duplicate 0.985,
-    contradiction candidates from 0.95 (the top ~1 % of pairs);
+    (EmbeddingGemma on the same corpus: 7 pairs >= 0.86) -> review duplicate 0.985;
+  * contradictions: a planted one (a short note contradicting a long hub) sat at 0.92-0.94
+    from the notes it contradicts — below the median best neighbour — so the floor is low
+    (0.88) and the k nearest neighbours of each note (contradict_k) bound the pairs: 5 628
+    pairs, 3 640 candidates on that memory, walked down by the judge budget;
   * memory_write, 60 notes re-submitted with half their body: the note itself scores
     0.956-0.995 (p10 0.971), the best OTHER note 0.894-0.96 (p90 0.952) -> refuse >= 0.955.
 multilingual-e5-large: NOT measured; it packs its cosines like e5-small, so it gets the same
@@ -29,7 +32,7 @@ class Cosines:
     write_dup: float = 0.86
 
 
-E5 = Cosines(review_dup=0.985, contradict_low=0.95, write_dup=0.955)
+E5 = Cosines(review_dup=0.985, contradict_low=0.88, write_dup=0.955)
 # model name fragment (lower case) -> thresholds; first match wins
 MODEL_COSINES = (
     ("multilingual-e5-small", E5),
