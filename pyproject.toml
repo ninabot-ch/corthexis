@@ -31,6 +31,8 @@ dependencies = [
 [project.optional-dependencies]
 # SOKKAN 2.x embeddings in process (profile "legacy"); not needed otherwise
 legacy = ["fastembed>=0.4"]
+# single-user install (`corthexis init`): embeddings in process
+local = ["fastembed>=0.4"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.urls]
