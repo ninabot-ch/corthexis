@@ -10,6 +10,16 @@
   notes indexed meanwhile, same output as `POST /api/recall/hook`; Codex / Gemini format
   adaptation stays in the hook. `CORTHEXIS_DAEMON=0` disables it; a configured service still
   wins. `recall.respond()` factors the hook's gates out of `recall.main`.
+- **Guided connectors: `corthexis connect cursor | vscode | cline | zed | agents-md`** (MCP server
+  plus a short rules file telling the agent to `memory_search` / `memory_get` before a task and to
+  `memory_write` durable facts). Only documented paths are written: Cursor `mcp.json` and
+  `.cursor/rules/corthexis.mdc`; VS Code `code --add-mcp` (user) or `.vscode/mcp.json` and
+  `.github/copilot-instructions.md` (project); Cline CLI settings and `.clinerules/`; a
+  delimited block in `AGENTS.md`. Zed prints (its settings location is not verified). A project
+  file holds no token and no absolute path; a shared file only gets a
+  `<!-- corthexis:begin/end -->` block, which `disconnect` removes.
+- `server.json` (official MCP registry format, PyPI package, stdio) and a manual-only
+  `mcp-registry.yml` workflow. Nothing is published: the package is not on PyPI yet.
 - **`corthexis init [NOTES_DIR]`**: single-user setup with no Docker. Writes
   `~/.config/corthexis/config.env` (mode 600, never replaced without `--force`): notes folder,
   SQLite index URL, and the new `local` embedding profile (fastembed in process;

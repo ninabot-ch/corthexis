@@ -1,0 +1,25 @@
+# Publishes server.json to the official MCP registry (registry.modelcontextprotocol.io).
+# MANUAL ONLY (workflow_dispatch): never on a tag or a push. Before the first run:
+#   - the `corthexis` package at the version of server.json must exist on PyPI (it does not yet);
+#   - README.md must carry the `mcp-name: io.github.ninabot-ch/corthexis` line (PyPI ownership proof);
+#   - the repository owner must be an Owner of the GitHub org `ninabot-ch` (namespace io.github.ninabot-ch/*).
+name: mcp-registry
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write   # GitHub OIDC login to the registry
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+      - name: Validate server.json
+        run: ./mcp-publisher validate
+      - name: Login (GitHub OIDC)
+        run: ./mcp-publisher login github-oidc
+      - name: Publish
+        run: ./mcp-publisher publish
