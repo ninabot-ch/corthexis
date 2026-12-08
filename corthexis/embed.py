@@ -356,7 +356,10 @@ class LegacyEmbedder:
             return []
         if not self.ml_url:
             texts = [self.doc_prefix + t for t in texts]
-            return [_norm(list(v)) for v in self._fastembed().embed(texts)]
+            # small ONNX batches: the attention memory grows with batch x length^2 —
+            # e5-small on 512-token passages peaks at ~4.1 GB in batches of 64, ~1.3 GB in 8
+            bs = int(os.environ.get("CORTHEXIS_LOCAL_BATCH") or 8)
+            return [_norm(list(v)) for v in self._fastembed().embed(texts, batch_size=bs)]
         import httpx
 
         out: list[list[float]] = []
