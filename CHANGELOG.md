@@ -4,9 +4,10 @@
 
 - **`corthexis init [NOTES_DIR]`**: single-user setup with no Docker. Writes
   `~/.config/corthexis/config.env` (mode 600, never replaced without `--force`): notes folder,
-  SQLite index URL, and the new `local` embedding profile (fastembed in process; MiniLM
-  Apache-2.0 by default, `--model e5-large` for MIT multilingual-e5-large with its query and
-  passage prefixes). No licence question. The configuration reads that file when the
+  SQLite index URL, and the new `local` embedding profile (fastembed in process;
+  multilingual-e5-small, MIT, by default — registered in fastembed on first use; `--model
+  e5-large` (MIT) or `minilm` (Apache-2.0); e5 gets its query/passage prefixes). Recall
+  thresholds for the three local models measured with `bench_recall` (see recall.py). No licence question. The configuration reads that file when the
   variables are not set in the environment (the environment wins).
 - **`corthexis connect <tool> [--scope user|project] [--dry-run]`**, `disconnect`,
   `connect --list`: connectors for Claude Code (auto), OpenAI Codex CLI (auto; MCP in

@@ -26,7 +26,7 @@ MODELS = {
     "e5-small": ("intfloat/multilingual-e5-small", "MIT"),
     "e5-large": ("intfloat/multilingual-e5-large", "MIT"),
 }
-DEFAULT_MODEL = "minilm"
+DEFAULT_MODEL = "e5-small"
 DEFAULT_NOTES = "~/corthexis-notes"
 
 EXAMPLE_NOTE = """---
@@ -111,8 +111,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("notes_dir", nargs="?", help=f"notes folder (default {DEFAULT_NOTES})")
     ap.add_argument("--force", action="store_true", help="replace an existing config.env")
     ap.add_argument("--model", choices=sorted(MODELS), default=DEFAULT_MODEL,
-                    help="embedding model: minilm (Apache-2.0, 220 MB, default) or e5-large "
-                         "(MIT, 2.2 GB, slower on CPU)")
+                    help="embedding model: e5-small (MIT, 470 MB, default), e5-large (MIT, "
+                         "2.2 GB, best recall, slower on CPU) or minilm (Apache-2.0, 220 MB)")
     ap.add_argument("--no-example", action="store_true", help="no example note in an empty folder")
     a = ap.parse_args(argv)
     return init(a.notes_dir, force=a.force, model=a.model, example=not a.no_example)

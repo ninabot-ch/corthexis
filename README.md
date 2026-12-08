@@ -46,8 +46,11 @@ corthexis connect claude-code        # MCP server + recall hook, user scope
 the notes folder, `CORTHEXIS_DATABASE_URL=sqlite:///…/index.db` under
 `~/.local/share/corthexis/` (`$XDG_DATA_HOME`), and an embedding profile that runs **in the
 process** ([fastembed](https://github.com/qdrant/fastembed)): no model server, and a model
-under an open licence — `paraphrase-multilingual-MiniLM-L12-v2` (Apache-2.0) by default,
-`corthexis init --model e5-large` for `multilingual-e5-large` (MIT, a larger download). No
+under an open licence — `multilingual-e5-small` (MIT, ~470 MB) by default,
+`--model e5-large` (MIT, 2.2 GB, the best recall) or `--model minilm` (Apache-2.0, 220 MB).
+Recall bench on SQLite, 12 questions asked 3 ways, 48 unrelated prompts (2026-12-08): e5-large
+11/12 notes injected with 8 % of unrelated prompts recalling something, e5-small 8/12 and 8 %,
+MiniLM 6/12 and 0 % (`python -m corthexis.bench_recall`; thresholds in `corthexis/recall.py`). No
 licence question at first run (the Gemma terms only concern the server install). Your notes
 are indexed as they are: not renamed, no `MEMORY.md` written. Environment variables win over
 this file; `init` never replaces an existing `config.env` without `--force`.

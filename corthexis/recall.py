@@ -49,8 +49,17 @@ SUBAGENT_TOOLS = ("Task", "Agent")
 # note for 77 % of the questions, 0.50 (the 2.x value) for 22 % only. e5: NOT measured,
 # estimated from its packed cosines (0.7-0.9) and lexical weight 0.1 — re-tune with
 # corthexis.bench_recall before relying on it.
+# Local models (`corthexis init`, fastembed in process), measured 2026-12-08 with
+# corthexis.bench_recall on SQLite (12 questions x 3 modes, 48 generic prompts):
+#   multilingual-e5-large 0.745 -> 11/12 injected, 8 % of generic prompts recalled
+#   multilingual-e5-small 0.76  ->  8/12, 8 %   (0.74: 10/12 but 33 %)
+#   paraphrase-multilingual-MiniLM 0.35 -> 6/12, 0 %   (0.30: 7/12, 8 %)
+# A small bench: re-tune on your own corpus with `corthexis eval`.
 MODEL_THRESHOLDS = (
     ("embeddinggemma", 0.35),
+    ("multilingual-e5-large", 0.745),
+    ("multilingual-e5-small", 0.76),
+    ("paraphrase-multilingual-minilm", 0.35),
     ("e5", 0.80),
     ("minilm", 0.50),      # SOKKAN 2.x value
     ("ninjob-ml", 0.50),
