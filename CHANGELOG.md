@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.0 — unreleased (local-first)
+## 2.2.0 — 2026-12-08 (local-first)
 
 One user, one machine, no Docker: `corthexis init`, `corthexis index`, `corthexis connect
 <tool>`. The server install (Docker + Postgres) is unchanged and stays the team mode.
