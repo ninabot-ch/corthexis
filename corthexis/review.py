@@ -191,12 +191,14 @@ class ReviewConfig:
                 return float(env(name) or default)
             except ValueError:
                 return default
+        from .calib import cosines
+        cal = cosines()
         cfg = cls(
             memory_dir=Path(env("MEMORY_DIR", "~/.corthexis/memory")).expanduser(),
             index_filename=env("INDEX_FILENAME", INDEX_FILENAME),
             undated_tolerated=env_int("REVIEW_UNDATED_TOLERATED", 7),
             stale_days=env_int("REVIEW_STALE_DAYS", 60),
-            dup_cosine=f("REVIEW_DUP_COSINE", 0.86),
+            dup_cosine=f("REVIEW_DUP_COSINE", cal.review_dup),
             dup_k=env_int("REVIEW_DUP_K", 5),
             giant_words=env_int("REVIEW_GIANT_WORDS", 3500),
             index_lag_min=env_int("REVIEW_INDEX_LAG_MIN", 30),
@@ -205,7 +207,7 @@ class ReviewConfig:
             dead_path_prefixes=tuple(env_list("DEAD_PATH_PREFIXES")),
             accept_kebab_files=env_bool("REVIEW_ACCEPT_KEBAB_FILES", False),
             contradictions=env_bool("REVIEW_CONTRADICTIONS", True),
-            contradict_low=f("REVIEW_CONTRADICT_LOW", 0.72),
+            contradict_low=f("REVIEW_CONTRADICT_LOW", cal.contradict_low),
             contradict_k=env_int("REVIEW_CONTRADICT_K", 8),
             contradict_max=env_int("REVIEW_CONTRADICT_MAX", 20),
             contradict_min_score=f("REVIEW_CONTRADICT_MIN_SCORE", 0.5),
@@ -1193,7 +1195,15 @@ def _contradiction_finding(cfg: ReviewConfig, source, by_name: dict[str, CorpusN
         min_score=cfg.contradict_min_score, limit=cfg.contradict_max)
     judge = cfg.contradict_judge
     if judge is None:
-        cands = [c for c in cands if c.score >= cfg.contradict_strong]
+        # Without a judge the candidates are not reported: on a real 867-note memory the
+        # strongest heuristic pairs were all look-alikes (numbers and "no longer" in notes
+        # about different things). They are counted, so the operator knows a judge would
+        # have work: CORTHEXIS_CONTRADICT_LLM_URL (a local model for private notes).
+        strong = [c for c in cands if c.score >= cfg.contradict_strong]
+        if strong:
+            skipped.append(f"contradictions: {len(strong)} candidate pair(s) not judged "
+                           "(no CORTHEXIS_CONTRADICT_LLM_URL)")
+        return None
     if not cands:
         return None
     items, sk = _contradict.contradiction_items(cands, texts, judge, history)

@@ -250,7 +250,7 @@ def find_candidates(notes: dict[str, NoteText], centroids: dict[str, list[float]
     out: list[Candidate] = []
     for a, b, cos in pairs:
         na, nb = notes[a], notes[b]
-        if _already_superseded(na, nb):
+        if _already_superseded(na, nb) or same_series(a, b):
             continue
         best = _best_sentence_pair(na, nb, rare, idf)
         if not best:
@@ -263,6 +263,17 @@ def find_candidates(notes: dict[str, NoteText], centroids: dict[str, list[float]
                                  na.sentences[ia].text, nb.sentences[ib].text, shared, ia, ib))
     out.sort(key=lambda c: -c.score)
     return out[:limit]
+
+
+def same_series(a: str, b: str, prefix: int = 3) -> bool:
+    """Two notes of one series (``project-journal-04-…`` / ``project-journal-05-…``, a hub
+    and its ``hub-relay-…`` sub-note): successive states of one piece of work, not two
+    claims. Measured on a real 867-note memory: without this, the dated journals of a
+    single project filled every candidate slot."""
+    ta, tb = a.lower().split("-"), b.lower().split("-")
+    if a.lower().startswith(b.lower() + "-") or b.lower().startswith(a.lower() + "-"):
+        return True
+    return len(ta) > prefix and len(tb) > prefix and ta[:prefix] == tb[:prefix]
 
 
 def _already_superseded(x: NoteText, y: NoteText) -> bool:

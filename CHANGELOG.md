@@ -5,6 +5,21 @@
 One user, one machine, no Docker: `corthexis init`, `corthexis index`, `corthexis connect
 <tool>`. The server install (Docker + Postgres) is unchanged and stays the team mode.
 
+Measured on a real agent memory (867 notes, 9 313 passages, multilingual-e5-small, no
+server): 33/35 real questions find the expected note in the top 5 (29/35 first), 87 ms per
+search; full index 10 min on 16 cores, peak 1.5 GB, a 56 MB SQLite file.
+
+- **Cosine thresholds per embedding model (`corthexis/calib.py`).** The e5 models pack all
+  their cosines between ~0.75 and ~0.99: with the defaults, the review counted 361 902
+  "near-duplicate" pairs on that memory and `memory_write` would have refused nearly every
+  new note. e5: review duplicate 0.985 (13 pairs, EmbeddingGemma finds 7 at 0.86 on the same
+  notes), contradiction candidates from 0.95, `memory_write` refusal at 0.955 (a re-submitted
+  note scores 0.956-0.995, the best other note 0.894-0.96). Server models keep 0.86 / 0.72.
+- **Contradictions need a judge to be reported.** Without `CORTHEXIS_CONTRADICT_LLM_URL` the
+  candidates are only counted (`skipped`): on the real memory the strongest heuristic pairs
+  were look-alikes. Notes of one series (`…-journal-04-…` / `…-journal-05-…`, a hub and its
+  sub-notes) are never compared: successive states, not two claims.
+
 - **Warm local recall: `corthexis recall-daemon`.** In the single-user install the recall hook
   reloaded Python and the ONNX model at every message (about 2.3 s on 16 cores with e5-small).
   The hook now falls back to the in-process recall once, starts the daemon detached, and the

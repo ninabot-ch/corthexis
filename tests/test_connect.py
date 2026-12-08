@@ -116,7 +116,7 @@ def test_local_e5_gets_task_prefixes(monkeypatch):
     seen = []
 
     class Fake:
-        def embed(self, texts):
+        def embed(self, texts, batch_size=None):
             seen.extend(texts)
             return ([3.0, 4.0] for _ in texts)
 

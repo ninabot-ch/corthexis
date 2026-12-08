@@ -137,6 +137,21 @@ def _similar(finder: Finder, name: str, text: str, threshold: float,
     return sorted(out.values(), key=lambda d: -d["cosine"])
 
 
+def _write_dup_threshold(cfg) -> float:
+    """CORTHEXIS_WRITE_DUP_COSINE, else an explicit review threshold, else the model's own
+    (corthexis.calib: a search cosine and a centroid cosine are not on the same scale)."""
+    from .calib import cosines
+    from .config import env
+    for var in ("WRITE_DUP_COSINE", "REVIEW_DUP_COSINE"):
+        raw = env(var)
+        if raw:
+            try:
+                return float(raw)
+            except ValueError:
+                pass
+    return cosines().write_dup if cfg.dup_cosine == cosines().review_dup else cfg.dup_cosine
+
+
 def _atomic_write(path: Path, text: str, *, exclusive: bool) -> None:
     fd, tmp = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".tmp", dir=path.parent)
     try:
@@ -257,7 +272,7 @@ def write_note(name: str, description: str = "", body: str = "", type: str = "pr
     if mode == "create":
         text = f"{name.replace('-', ' ')}. {description}. {body[:2000]}"
         duplicates = _similar(finder or _default_finder(proj, sc), name, text,
-                              cfg.dup_cosine, warnings)
+                              _write_dup_threshold(cfg), warnings)
         if duplicates and not force:
             res = _refuse("a very close note already exists: " + ", ".join(
                 f"{d['note_name']} ({d['cosine']})" for d in duplicates[:3]) +

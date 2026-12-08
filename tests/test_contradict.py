@@ -157,17 +157,19 @@ def test_a_note_already_superseded_is_not_reported_again(mem):
     assert frozenset(("staging-db-port", "staging-db-pooler")) not in pair_names(cands)
 
 
-def test_review_without_judge_reports_strong_candidates_as_low_severity(mem):
+def test_review_without_judge_only_counts_the_candidates(mem):
+    """No judge: nothing in the findings, the strong candidates are counted in ``skipped``."""
     rep = run_review(ReviewConfig(memory_dir=mem), StubSource(centroids()), now=NOW)
-    f = next(f for f in rep["findings"] if f["id"] == "contradiction")
-    assert f["severity"] == "info" and f["action"] == "supersede" and f["judgement"]
-    assert f["count"] == 1                      # only the port: the tool pair is not "strong"
-    it = f["items"][0]
-    assert {it["note"], it["other"]} == {"staging-db-port", "staging-db-pooler"}
-    assert it["newer"] == "staging-db-pooler" and it["older"] == "staging-db-port"
-    assert "6543" in it["fact_a"] and "5432" in it["fact_b"]      # a = note, b = other
-    assert not any(x["id"] == "contradiction" and x["severity"] != "info"
-                   for x in rep["findings"])
+    assert not any(f["id"] == "contradiction" for f in rep["findings"])
+    assert any("1 candidate pair(s) not judged" in s for s in rep["skipped"])
+
+
+def test_notes_of_one_series_are_not_compared():
+    from corthexis.contradict import same_series
+    assert same_series("acme-plan-journal-04-1710", "acme-plan-journal-05-1810")
+    assert same_series("handover-donjon", "handover-donjon-relais-13-10")
+    assert not same_series("staging-db-port", "staging-db-pooler")
+    assert not same_series("deploy-runbook", "deploy-freeze")
 
 
 def test_a_low_confidence_finding_barely_moves_the_score(mem):

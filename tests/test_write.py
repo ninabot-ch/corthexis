@@ -233,3 +233,23 @@ def test_mcp_tool_writes_through_write_note(mem, monkeypatch):
     r = server.memory_write("mcp-note", "From an agent", "Fact.")
     assert r["ok"] and (mem / "mcp_note.md").exists()
     assert not server.memory_write("Bad Name", "d", "b")["ok"]
+
+
+def test_calibrated_thresholds_follow_the_local_model(monkeypatch):
+    from corthexis import calib
+    from corthexis.review import ReviewConfig
+    from corthexis.write import _write_dup_threshold
+    for k in ("REVIEW_DUP_COSINE", "REVIEW_CONTRADICT_LOW", "WRITE_DUP_COSINE", "LOCAL_MODEL",
+              "LEGACY_MODEL", "EMBED_MODEL"):
+        monkeypatch.delenv("CORTHEXIS_" + k, raising=False)
+        monkeypatch.delenv("SOKKAN_" + k, raising=False)
+    cfg = ReviewConfig.from_env()
+    assert (cfg.dup_cosine, cfg.contradict_low) == (0.86, 0.72)      # server models: unchanged
+    assert _write_dup_threshold(cfg) == 0.86
+    monkeypatch.setenv("CORTHEXIS_LOCAL_MODEL", "intfloat/multilingual-e5-small")
+    cfg = ReviewConfig.from_env()
+    assert (cfg.dup_cosine, cfg.contradict_low) == (calib.E5.review_dup, calib.E5.contradict_low)
+    assert _write_dup_threshold(cfg) == calib.E5.write_dup
+    monkeypatch.setenv("CORTHEXIS_REVIEW_DUP_COSINE", "0.9")             # explicit wins
+    assert ReviewConfig.from_env().dup_cosine == 0.9
+    assert _write_dup_threshold(ReviewConfig.from_env()) == 0.9
